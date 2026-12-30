@@ -1,7 +1,7 @@
 param(
     [double]$FovTop = 1.03,
     [double]$FovLeft = 2.06,
-    [ValidateSet("Stereo", "Ultra", "Quality", "Balanced")]
+    [ValidateSet("Stereo", "StereoUltra", "Ultra", "Quality", "Balanced")]
     [string]$GraphicsPreset = "Stereo",
     [ValidateSet("Keep", "SteamVR")]
     [string]$AudioRoute = "Keep",
@@ -9,7 +9,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$ExpectedAspect = if ($GraphicsPreset -eq "Stereo") { 2.0 } else { 16.0 / 9.0 }
+$ExpectedAspect = if ($GraphicsPreset -like "Stereo*") { 2.0 } else { 16.0 / 9.0 }
 # The capture is undistorted when the half-angle tangents match the aspect; the
 # plain ratio is kept so the values documented for the presets stay accepted.
 $RatioAspect = $FovLeft / $FovTop
@@ -33,18 +33,46 @@ if ($null -eq $Profile) {
 }
 
 $Presets = @{
+    # Both stereo presets keep a 2:1 window (the SBS split needs it) and
+    # supersample the render inside that window, exactly like the mono presets
+    # do: the capture takes the full render resolution, so each OpenXR eye
+    # receives RenderWidth/2 x RenderHeight pixels.
     Stereo = @{
         OutputWidth = 1920
         OutputHeight = 960
         DisplayMode = 2
-        RenderWidth = 1920
-        RenderHeight = 960
+        RenderWidth = 2560
+        RenderHeight = 1280
         MultiSampleCount = 1
+        PipQuality = 4
+        PPAA = 4
+        PpSSAO = 3
         SceneComplexity = 750000
         ShadowDistance = 60
         ViewDistance = 2600
         ObjectViewDistance = 1500
-        PipViewDistance = 850
+        PipViewDistance = 1000
+        TerrainGrid = 6.25
+        ShadowQuality = 3
+        ParticlesQuality = 2
+        CloudsQuality = 1
+        Sharpen = 1.1
+    }
+    StereoUltra = @{
+        OutputWidth = 1920
+        OutputHeight = 960
+        DisplayMode = 2
+        RenderWidth = 3840
+        RenderHeight = 1920
+        MultiSampleCount = 2
+        PipQuality = 4
+        PPAA = 4
+        PpSSAO = 3
+        SceneComplexity = 750000
+        ShadowDistance = 60
+        ViewDistance = 2600
+        ObjectViewDistance = 1500
+        PipViewDistance = 1000
         TerrainGrid = 6.25
         ShadowQuality = 3
         ParticlesQuality = 2
@@ -58,6 +86,9 @@ $Presets = @{
         RenderWidth = 3840
         RenderHeight = 2160
         MultiSampleCount = 2
+        PipQuality = 6
+        PPAA = 9
+        PpSSAO = 9
         SceneComplexity = 1200000
         ShadowDistance = 80
         ViewDistance = 3000
@@ -76,6 +107,9 @@ $Presets = @{
         RenderWidth = 2560
         RenderHeight = 1440
         MultiSampleCount = 2
+        PipQuality = 6
+        PPAA = 9
+        PpSSAO = 9
         SceneComplexity = 1000000
         ShadowDistance = 120
         ViewDistance = 3500
@@ -94,6 +128,9 @@ $Presets = @{
         RenderWidth = 2304
         RenderHeight = 1296
         MultiSampleCount = 1
+        PipQuality = 6
+        PPAA = 9
+        PpSSAO = 9
         SceneComplexity = 850000
         ShadowDistance = 100
         ViewDistance = 3000
@@ -214,10 +251,10 @@ if (Test-Path -LiteralPath $ArmaConfig -PathType Leaf) {
         particlesQuality = [string]$Selected.ParticlesQuality
         cloudsQuality = [string]$Selected.CloudsQuality
         dynamicLightsQuality = "4"
-        pipQuality = if ($GraphicsPreset -eq "Stereo") { "3" } else { "6" }
+        pipQuality = [string]$Selected.PipQuality
         HDRPrecision = "16"
-        PPAA = if ($GraphicsPreset -eq "Stereo") { "4" } else { "9" }
-        ppSSAO = if ($GraphicsPreset -eq "Stereo") { "3" } else { "9" }
+        PPAA = [string]$Selected.PPAA
+        ppSSAO = [string]$Selected.PpSSAO
         ppBloom = "0"
         ppRotBlur = "0"
         ppRadialBlur = "0"

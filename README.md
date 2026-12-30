@@ -126,7 +126,11 @@ With Arma closed, they apply a reversible 16:9 graphics profile and open the
 official Launcher in comfort mono. `scripts\launch-a3vr.ps1` accepts
 `-GameDirectory` for a second Arma install, `-MonoPreset Quality` or `Ultra`
 for a sharper mono capture, and `-Stereo` (also
-`START_A3VR_STEREO_LAUNCHER.cmd`) for side-by-side stereo with its 2:1 profile.
+`START_A3VR_STEREO_LAUNCHER.cmd`) for side-by-side stereo with its 2:1 profile;
+`-StereoPreset Standard|Ultra` picks the stereo render resolution
+(2560x1280 supersampled, or 3840x1920 with MSAA 2 on strong GPUs).
+`START_A3VR_LEGACY.cmd` and `START_A3VR_LEGACY_MONO.cmd` are shortcuts for the
+second Arma install at `D:\Arma 3\Arma 3` (stereo and comfort mono).
 They do not start a separate SOG, Prairie Fire, Spearhead, or other DLC build.
 
 ## Controller bindings
@@ -291,6 +295,10 @@ Console tuning (metres / degrees, applied without a rebuild):
 | `A3VRHybrid_handsSnapDistance` / `A3VRHybrid_handsReleaseDistance` | `0.10` / `0.18` | Snap hysteresis |
 | `A3VRHybrid_handsRawModel` | `false` | Build gloves from the raw P3D instead of the class (no collision geometry, textures may differ) |
 | `A3VRHybrid_reticleAngularSize` | `0.03` | Reticle size as a fraction of the viewing distance |
+| `A3VRHybrid_stereoResolution` | `1536` | Per-eye RTT texture size (512-4096); a live change rebuilds the two controls |
+| `A3VRHybrid_stereoBrightness` | `1.35` | Stereo RTT brightness multiplier (1.0-2.0); 1.0 disables the lift |
+| `A3VRHybrid_settingStereoDupHud` | `true` | Draw squad/task markers and the barrel reticle twice in stereo, once per eye |
+| `A3VRHybrid_stereoHalfTan` | `1.665` | tan(fovLeft / 2) of the applied Stereo profile; tune if the duplicated HUD copy drifts |
 
 ### Native motion
 
@@ -321,10 +329,13 @@ Enhanced, or another addon.
 ## Known limitations
 
 - Side-by-side stereo (`-Stereo`) is experimental and more expensive than
-  comfort mono. Its render-to-texture image is darker and softer than the main
-  view on several engines, and the per-eye views do not fuse for every player;
-  PiP must remain enabled for it. Comfort mono is the default because it keeps
-  the complete frame, full brightness and one identical image per eye.
+  comfort mono. The RTT image renders without the main camera's exposure
+  adaptation, so the addon lifts it with a tunable ColorCorrection
+  (`A3VRHybrid_stereoBrightness`), renders each eye at 1536x1536 RTT inside a
+  supersampled 2:1 capture, and duplicates the proxy HUD per eye; the per-eye
+  views still do not fuse for every player. PiP must remain enabled for it.
+  Comfort mono is the default because it keeps the complete frame, full
+  brightness and one identical image per eye.
 - This release does not make Arma a native VR renderer. Head/body scale, FOV,
   latency, reprojection, and peripheral distortion can vary by runtime and GPU.
 - FreeTrack may not appear until the A3VR runtime is running or Arma's controller
@@ -336,7 +347,10 @@ Enhanced, or another addon.
 - The gloves are rigid cutouts in the model's open bind pose: fingers do not
   close around the grip and there are no arms. Soldiers whose model lacks
   `lefthand*` / `righthand*` selections get no gloves; the RPT line
-  `[A3VR][Hands]` lists the selections found for each hand.
+  `[A3VR][Hands]` lists the selections found for each hand and the
+  `basis=<source>` field shows which LOD (or the live-unit fallback) provided
+  the palm frame; a glove with no basis at all stays hidden and is logged
+  explicitly.
 - The reticle is a straight ray without ballistics, zeroing, or magnification.
 - The first session may need glove offsets or the foregrip distance adjusted
   from the console (see the tuning table above) for a particular weapon model.
@@ -384,7 +398,10 @@ Enhanced, or another addon.
 - Stop playing before further adjustment.
 - Recenter once in normal gameplay, not during a menu or cinematic.
 - Confirm no second A3VR/FOV override or stereo injector is active.
-- A dark, soft or non-fusing picture comes from side-by-side stereo; start
+- In side-by-side stereo, raise `A3VRHybrid_stereoBrightness` if the picture is
+  dark and lower `A3VRHybrid_stereoResolution` if the frame rate drops; the
+  `StereoUltra` preset doubles the render resolution on strong GPUs.
+- A still non-fusing picture comes from side-by-side stereo; start
   without `-Stereo`, or try a sharper mono capture with
   `.\scripts\launch-a3vr.ps1 -MonoPreset Quality -UseArmaLauncher`.
 - Try the `Balanced` profile with Arma closed:

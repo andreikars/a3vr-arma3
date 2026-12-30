@@ -1,3 +1,46 @@
+# A3VR Hybrid 1.1.1-test
+
+Side-by-side stereo becomes usable on the Quest: sharper, brighter and with
+both eyes seeing the same HUD, and the tracked gloves become visible at all.
+
+## Highlights
+
+- **Hands are visible now.** The glove palm basis used to answer empty on
+  every engine (`palm=[]` in the RPT) because it was read from the collision
+  Geometry LOD only, so both gloves stayed hidden forever. The lookup now
+  probes the resolution LODs 0-6 where `selectionNames` reports the
+  lefthand*/righthand* chains, then Memory/Geometry, then the default form;
+  a live unit (rig or player) is the fallback when the simple object still
+  answers nothing. The per-glove RPT line ends with `basis=<source>` and a
+  missing basis is logged explicitly.
+- **Sharper stereo.** The per-eye RTT textures are 1536x1536 by default
+  (was a fixed 1024x1024); `A3VRHybrid_stereoResolution` tunes this live
+  (512-4096). The `Stereo` graphics preset now renders 2560x1280 inside the
+  1920x960 window and `StereoUltra` renders 3840x1920, both with pipQuality 4
+  - the capture publishes the full render resolution, so each OpenXR eye gets
+  the whole supersampled half.
+- **Brighter stereo.** While the two RTT controls cover the frame, a
+  ColorCorrection post-process above the UI multiplies their content by
+  `A3VRHybrid_stereoBrightness` (default 1.35, range 1.0-2.0, live-tunable);
+  it is disabled in menus, which keep the native look.
+- **Same HUD in both eyes.** Squad markers, task markers and the barrel
+  reticle are drawn twice in stereo, shifted into the other frame half
+  (`A3VRHybrid_settingStereoDupHud`, default on; angular shift tuned by
+  `A3VRHybrid_stereoHalfTan`).
+- **Legacy-install launch helpers.** `START_A3VR_LEGACY.cmd` runs side-by-side
+  stereo on the 2.12 install at `D:\Arma 3\Arma 3`,
+  `START_A3VR_LEGACY_MONO.cmd` is the comfort-mono fallback;
+  `launch-a3vr.ps1 -StereoPreset Standard|Ultra` picks the stereo preset.
+
+## Compatibility notes
+
+- No native changes: DLL and runtime EXE are byte-identical to 1.1.0; only the
+  PBO, the launch scripts and the docs changed.
+- The RTT brightness lift also multiplies the gameplay HUD; set
+  `A3VRHybrid_stereoBrightness = 1.0` to turn it off.
+
+---
+
 # A3VR Hybrid 1.1.0
 
 This release decouples head and hand aim in the controller-absolute VR proxy,

@@ -6,4 +6,4 @@ tooltip = "A3VR Hybrid — Experimental OpenXR bridge (test branch)";
 tooltipOwned = "A3VR Hybrid — Experimental OpenXR bridge (test branch)";
 overview = "Experimental OpenXR presentation, FreeTrack head tracking, motion-controller input and controller-absolute proxy weapons for Arma 3. The VR proxy decouples head and hand aim, tracks both hands and draws the reticle along the barrel. PiP optics are not included.";
 author = "A3VR contributors";
-version = "1.1.0-test";
+version = "1.1.1-test";

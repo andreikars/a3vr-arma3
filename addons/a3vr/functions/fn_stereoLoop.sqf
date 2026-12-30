@@ -39,6 +39,12 @@ A3VRHybrid_fnc_stereoDestroy = {
     uiNamespace setVariable ["A3VRHybrid_stereoLeftControl", controlNull];
     uiNamespace setVariable ["A3VRHybrid_stereoRightControl", controlNull];
     uiNamespace setVariable ["A3VRHybrid_stereoDisplay", displayNull];
+    if (!isNil "A3VRHybrid_stereoBrightnessPPEffect" &&
+        {A3VRHybrid_stereoBrightnessPPEffect >= 0}) then {
+        A3VRHybrid_stereoBrightnessPPEffect ppEffectEnable false;
+        ppEffectDestroy A3VRHybrid_stereoBrightnessPPEffect;
+        A3VRHybrid_stereoBrightnessPPEffect = -1;
+    };
     A3VRHybrid_stereoRendering = false;
 };
 
@@ -49,6 +55,16 @@ A3VRHybrid_stereoFov = 1.50;
 A3VRHybrid_stereoFovLog = -1;
 A3VRHybrid_stereoHalfIpd = 0.032;
 A3VRHybrid_stereoIpdLog = -1;
+// Per-eye RTT texture size and the RTT brightness lift. The resolution is
+// consumed when the two controls are created (a live change rebuilds them);
+// 1536 replaces the old fixed 1024 and is clamped to a safe range.
+A3VRHybrid_stereoResolution = ((missionNamespace getVariable [
+    "A3VRHybrid_stereoResolution", 1536]) max 512) min 4096;
+A3VRHybrid_stereoResolutionApplied = -1;
+A3VRHybrid_stereoBrightness = ((missionNamespace getVariable [
+    "A3VRHybrid_stereoBrightness", 1.35]) max 1.0) min 2.0;
+A3VRHybrid_stereoBrightnessPPEffect = -1;
+A3VRHybrid_stereoBrightnessLogged = false;
 
 private _deadline = diag_tickTime + 30;
 waitUntil {
@@ -105,6 +121,51 @@ A3VRHybrid_fnc_stereoResolveHalfIpd = {
     ((_ipd * 0.5) max 0.025) min 0.038
 };
 
+/* The RTT/PiP path renders without the main camera exposure adaptation and
+    comes out visibly darker than the mono view. While the two controls cover
+    the whole backbuffer, a post-process above the UI layer multiplies exactly
+    their content (and the gameplay HUD) by A3VRHybrid_stereoBrightness; it is
+    disabled whenever the controls are hidden so menus keep the native look.
+    The engine accepts different class spellings per build, so both probed. */
+A3VRHybrid_fnc_stereoBrightnessApply = {
+    private _factor = ((missionNamespace getVariable [
+        "A3VRHybrid_stereoBrightness", 1.35]) max 1.0) min 2.0;
+    if (_factor <= 1.0) exitWith {
+        call A3VRHybrid_fnc_stereoBrightnessDisable;
+    };
+    if (A3VRHybrid_stereoBrightnessPPEffect < 0) then {
+        private _handle = ppEffectCreate ["ColorCorrection", 4800];
+        if (_handle <= 0) then {
+            _handle = ppEffectCreate [
+                "ColorCorrectionsCorrection", 4800];
+        };
+        if (_handle <= 0) then {
+            if (!A3VRHybrid_stereoBrightnessLogged) then {
+                A3VRHybrid_stereoBrightnessLogged = true;
+                diag_log "[A3VR] Stereo brightness lift unavailable";
+            };
+        } else {
+            A3VRHybrid_stereoBrightnessPPEffect = _handle;
+        };
+    };
+    if (A3VRHybrid_stereoBrightnessPPEffect < 0) exitWith {};
+    A3VRHybrid_stereoBrightnessPPEffect ppEffectAdjust [
+        1.0, 1.0, 0.0, [0, 0, 0, 0], [_factor, _factor, _factor, 1.0],
+        [0.33, 0.33, 0.33, 1.0]];
+    A3VRHybrid_stereoBrightnessPPEffect ppEffectEnable true;
+    A3VRHybrid_stereoBrightnessPPEffect ppEffectCommit 0.3;
+    if (!A3VRHybrid_stereoBrightnessLogged) then {
+        A3VRHybrid_stereoBrightnessLogged = true;
+        diag_log format [
+            "[A3VR] Stereo RTT brightness lift x%1 active", _factor];
+    };
+};
+A3VRHybrid_fnc_stereoBrightnessDisable = {
+    if (isNil "A3VRHybrid_stereoBrightnessPPEffect" ||
+        {A3VRHybrid_stereoBrightnessPPEffect < 0}) exitWith {};
+    A3VRHybrid_stereoBrightnessPPEffect ppEffectEnable false;
+};
+
 A3VRHybrid_fnc_stereoEnsure = {
     private _display = findDisplay 46;
     if (isNull _display) exitWith {false};
@@ -144,12 +205,30 @@ A3VRHybrid_fnc_stereoEnsure = {
         A3VRHybrid_stereoFovLog = _desiredFov;
         diag_log format ["[A3VR] Stereo symmetric FOV=%1 rad", _desiredFov];
     };
+    // A live A3VRHybrid_stereoResolution change rebuilds both controls (and
+    // their r2t textures) at the new size.
+    if (A3VRHybrid_stereoResolutionApplied isNotEqualTo
+            A3VRHybrid_stereoResolution) then {
+        {
+            if (!isNull _x) then {ctrlDelete _x;};
+        } forEach [
+            uiNamespace getVariable [
+                "A3VRHybrid_stereoLeftControl", controlNull],
+            uiNamespace getVariable [
+                "A3VRHybrid_stereoRightControl", controlNull]];
+        uiNamespace setVariable [
+            "A3VRHybrid_stereoLeftControl", controlNull];
+        uiNamespace setVariable [
+            "A3VRHybrid_stereoRightControl", controlNull];
+        A3VRHybrid_stereoResolutionApplied = A3VRHybrid_stereoResolution;
+    };
     private _leftControl = uiNamespace getVariable [
         "A3VRHybrid_stereoLeftControl", controlNull];
     if (isNull _leftControl) then {
         _leftControl = _display ctrlCreate ["RscPicture", -1];
-        _leftControl ctrlSetText
-            "#(argb,1024,1024,1)r2t(a3vrleft,1.0)";
+        _leftControl ctrlSetText format [
+            "#(argb,%1,%1,1)r2t(a3vrleft,1.0)",
+            A3VRHybrid_stereoResolution];
         _leftControl ctrlSetTextColor [1, 1, 1, 1];
         uiNamespace setVariable [
             "A3VRHybrid_stereoLeftControl", _leftControl];
@@ -158,8 +237,9 @@ A3VRHybrid_fnc_stereoEnsure = {
         "A3VRHybrid_stereoRightControl", controlNull];
     if (isNull _rightControl) then {
         _rightControl = _display ctrlCreate ["RscPicture", -1];
-        _rightControl ctrlSetText
-            "#(argb,1024,1024,1)r2t(a3vrright,1.0)";
+        _rightControl ctrlSetText format [
+            "#(argb,%1,%1,1)r2t(a3vrright,1.0)",
+            A3VRHybrid_stereoResolution];
         _rightControl ctrlSetTextColor [1, 1, 1, 1];
         uiNamespace setVariable [
             "A3VRHybrid_stereoRightControl", _rightControl];
@@ -193,7 +273,9 @@ A3VRHybrid_stereoEachFrame = addMissionEventHandler ["EachFrame", {
     // transitions.  Terminating and immediately re-opening both cameraEffect
     // targets leaves their textures black for several seconds (or permanently
     // on some drivers).  Hiding the two controls is sufficient for complete UI.
-    if (!_renderStereo) exitWith {};
+    if (!_renderStereo) exitWith {
+        call A3VRHybrid_fnc_stereoBrightnessDisable;
+    };
     if (!A3VRHybrid_stereoRendering) then {
         // cameraEffect cannot mix a full-screen camera with RTT sources. The
         // proxy camera remains a pose object; only its full-screen effect ends.
@@ -208,8 +290,12 @@ A3VRHybrid_stereoEachFrame = addMissionEventHandler ["EachFrame", {
         A3VRHybrid_stereoRightCamera cameraEffect [
             "INTERNAL", "BACK", "a3vrright"];
         A3VRHybrid_stereoRendering = true;
-        diag_log "[A3VR] Stereo RTT source active: 1024x1024 per eye";
+        diag_log format [
+            "[A3VR] Stereo RTT source active: %1x%1 per eye",
+            A3VRHybrid_stereoResolution];
     };
+    // Re-applied every frame so a live console change takes effect at once.
+    call A3VRHybrid_fnc_stereoBrightnessApply;
 
     private _center = eyePos player;
     private _forward = vectorNormalized (getCameraViewDirection player);

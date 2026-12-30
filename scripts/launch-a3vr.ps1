@@ -1,6 +1,8 @@
 param(
     [switch]$Windowed,
     [switch]$Stereo,
+    [ValidateSet("Standard", "Ultra")]
+    [string]$StereoPreset = "Standard",
     [ValidateSet("Balanced", "Quality", "Ultra")]
     [string]$MonoPreset = "Balanced",
     [string]$GameDirectory = "",
@@ -105,10 +107,17 @@ $ProfileTuner = Join-Path $PSScriptRoot "set-a3vr-profile.ps1"
 $HasProfileTuner = Test-Path -LiteralPath $ProfileTuner -PathType Leaf
 if ($Stereo) {
     # Side-by-side stereo renders the gameplay through two Arma render-to-texture
-    # cameras. That image is dark and soft on several engines and the per-eye
-    # views do not fuse for every player, so it is opt-in.
+    # cameras. The Stereo preset keeps the 2:1 capture and supersamples the
+    # render inside it; the addon lifts the RTT image and duplicates the HUD per
+    # eye. StereoUltra doubles the render resolution for the sharpest picture on
+    # strong GPUs.
+    $StereoGraphics = if ($StereoPreset -eq "Ultra") {
+        "StereoUltra"
+    } else {
+        "Stereo"
+    }
     if ($HasProfileTuner) {
-        & $ProfileTuner -GraphicsPreset Stereo -AudioRoute $AudioRoute `
+        & $ProfileTuner -GraphicsPreset $StereoGraphics -AudioRoute $AudioRoute `
             -SteamVrManifest $EffectiveRuntimeManifest
     }
 } elseif ($HasProfileTuner) {

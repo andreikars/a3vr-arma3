@@ -159,6 +159,16 @@ A3VRHybrid_handsReleaseDistance = missionNamespace getVariable [
 // Angular size (fraction of the viewing distance) of the barrel reticle.
 A3VRHybrid_reticleAngularSize = missionNamespace getVariable [
     "A3VRHybrid_reticleAngularSize", 0.022];
+// Side-by-side stereo HUD duplication. The runtime splits the frame in the
+// middle, so a Draw3D icon drawn once lands in one eye only. When
+// A3VRHybrid_settingStereoDupHud is true and the stereo loop is rendering,
+// every proxy icon is drawn a second time, shifted into the other frame half.
+// A3VRHybrid_stereoHalfTan = tan(fovLeft / 2) of the applied Stereo profile
+// (fovLeft 2.06 -> 1.03 rad half-angle -> 1.665); tune it if the copy drifts.
+A3VRHybrid_settingStereoDupHud = missionNamespace getVariable [
+    "A3VRHybrid_settingStereoDupHud", true];
+A3VRHybrid_stereoHalfTan = missionNamespace getVariable [
+    "A3VRHybrid_stereoHalfTan", 1.665];
 A3VRHybrid_proxyNextCombatVisibility = 0;
 A3VRHybrid_proxyAITarget = objNull;
 A3VRHybrid_proxyAITargetGroup = grpNull;
@@ -2737,15 +2747,46 @@ A3VRHybrid_fnc_proxyDeleteHands = {
     A3VRHybrid_proxyHandSnapped = false;
 };
 
-/* AveragePoint of a named selection in the first geometry LOD; [] when the
-   model does not expose that selection. */
+/* AveragePoint of a named selection, probed over the LODs where
+   selectionNames actually reports the hand selections. Soldier models expose
+   the "lefthand..." and "righthand..." chains as selections of the resolution
+   LODs (0..6), not of the collision Geometry LOD, so a Geometry-only query
+   answers [0,0,0] and a glove built from it stays hidden forever. Numeric
+   LODs use the two-argument form Arma 2.12 accepts; named LODs keep the
+   AveragePoint resolution. The last lookup that answered is recorded in
+   A3VRHybrid_proxyHandsPointSource ([] source when none did). */
+A3VRHybrid_proxyHandsPointSource = "";
 A3VRHybrid_fnc_proxyHandsSelectionPoint = {
     params ["_object", "_name"];
-    private _point = _object selectionPosition [
-        _name, "Geometry", "AveragePoint"];
-    if (!(_point isEqualType []) || {count _point < 3} ||
-        {vectorMagnitude _point < 0.0005}) exitWith {[]};
-    +_point
+    private _point = [];
+    {
+        if (_point isNotEqualTo []) exitWith {};
+        private _probe = _object selectionPosition [_name, _x];
+        if (_probe isEqualType [] && {count _probe >= 3} &&
+            {vectorMagnitude _probe >= 0.0005}) then {
+            A3VRHybrid_proxyHandsPointSource = str _x;
+            _point = +_probe;
+        };
+    } forEach [0, 1, 2, 3, 4, 5, 6];
+    {
+        if (_point isNotEqualTo []) exitWith {};
+        private _probe = _object selectionPosition [
+            _name, _x, "AveragePoint"];
+        if (_probe isEqualType [] && {count _probe >= 3} &&
+            {vectorMagnitude _probe >= 0.0005}) then {
+            A3VRHybrid_proxyHandsPointSource = _x;
+            _point = +_probe;
+        };
+    } forEach ["Memory", "Geometry"];
+    if (_point isNotEqualTo []) exitWith {+_point};
+    private _probe = _object selectionPosition _name;
+    if (_probe isEqualType [] && {count _probe >= 3} &&
+        {vectorMagnitude _probe >= 0.0005}) exitWith {
+        A3VRHybrid_proxyHandsPointSource = "default";
+        +_probe
+    };
+    A3VRHybrid_proxyHandsPointSource = "";
+    []
 };
 
 /*
@@ -2890,15 +2931,37 @@ A3VRHybrid_fnc_proxyHandsBuild = {
             _object hideSelection [_x, false];
         } forEach _kept;
         private _basis = [_object, _side] call A3VRHybrid_fnc_proxyHandsBasis;
+        private _basisSource = A3VRHybrid_proxyHandsPointSource;
+        if (_basis isEqualTo []) then {
+            // A live unit resolves the skeleton bones through the default
+            // lookup even when the class simple object answers nothing. The
+            // rig mirrors the player pose, so this basis is approximate; the
+            // hands*Offset and hands*Rotation console variables absorb the
+            // difference.
+            private _unit = if (!isNull A3VRHybrid_proxyRig) then {
+                A3VRHybrid_proxyRig
+            } else {player};
+            if (!isNull _unit) then {
+                _basis = [_unit, _side] call A3VRHybrid_fnc_proxyHandsBasis;
+                _basisSource = format ["unit %1",
+                    A3VRHybrid_proxyHandsPointSource];
+            };
+        };
+        if (_basis isEqualTo []) then {
+            diag_log format [
+                "[A3VR][Hands] %1 glove has no hand basis in %2; it stays hidden",
+                _side, _createClass];
+        };
         _object hideObject true;
         _object disableCollisionWith _source;
         if (!isNull player) then {_object disableCollisionWith player;};
         A3VRHybrid_proxyHandVisuals pushBack [
             _object, _side, _basis, _kept];
         diag_log format [
-            "[A3VR][Hands] %1 glove source=%2 selections=%3 kept=%4 palm=%5 fingers=%6 up=%7",
+            "[A3VR][Hands] %1 glove source=%2 selections=%3 kept=%4 palm=%5 fingers=%6 up=%7 basis=%8",
             _side, _createClass, count _names, _kept,
-            _basis param [0, []], _basis param [1, []], _basis param [2, []]
+            _basis param [0, []], _basis param [1, []], _basis param [2, []],
+            _basisSource
         ];
     } forEach [["left"], ["right"]];
     diag_log format ["[A3VR][Hands] ready source=%1 uniform=%2 model=%3 count=%4",
@@ -3443,6 +3506,46 @@ A3VRHybrid_fnc_proxyForceNativeHud = {
     A3VRHybrid_proxyHudForced = true;
 };
 
+/* Side-by-side stereo draws: the runtime splits the backbuffer in the middle,
+   so a Draw3D icon projected once appears in one eye only. The second copy is
+   the same world point shifted along the camera right axis into the other
+   frame half (a pinhole camera maps forwardDistance * tan(fovLeft / 2) onto
+   exactly half a screen width). [] when stereo is not rendering. */
+A3VRHybrid_fnc_proxyStereoMirrorPoint = {
+    params ["_point"];
+    if (!(missionNamespace getVariable [
+            "A3VRHybrid_stereoRendering", false]) ||
+        {!(missionNamespace getVariable [
+            "A3VRHybrid_settingStereoDupHud", true])}) exitWith {[]};
+    private _camPos = positionCameraToWorld [0, 0, 0];
+    private _camForward = vectorNormalized
+        ((positionCameraToWorld [0, 0, 1]) vectorDiff _camPos);
+    private _camRight = vectorNormalized
+        ((positionCameraToWorld [1, 0, 0]) vectorDiff _camPos);
+    private _relative = _point vectorDiff _camPos;
+    private _forwardDistance = _relative vectorDotProduct _camForward;
+    if (_forwardDistance <= 0.1) exitWith {[]};
+    private _sign = if ((_relative vectorDotProduct _camRight) >= 0) then {
+        -1
+    } else {1};
+    _point vectorAdd (_camRight vectorMultiply
+        (_sign * _forwardDistance *
+            (missionNamespace getVariable [
+                "A3VRHybrid_stereoHalfTan", 1.665])))
+};
+
+/* drawIcon3D with the stereo second copy; pass the whole icon array. */
+A3VRHybrid_fnc_proxyStereoDrawIcon = {
+    params ["_icon"];
+    drawIcon3D _icon;
+    private _mirrored = [_icon param [2, []]] call
+        A3VRHybrid_fnc_proxyStereoMirrorPoint;
+    if (_mirrored isNotEqualTo []) then {
+        _icon set [2, _mirrored];
+        drawIcon3D _icon;
+    };
+};
+
 // Native task/squad indicators are evaluated relative to the authoritative
 // player camera and are unreliable through a detached cameraEffect. Mirror the
 // two navigation channels explicitly in Draw3D so they are anchored to the
@@ -3458,13 +3561,12 @@ A3VRHybrid_proxyMarkerDrawEH = addMissionEventHandler ["Draw3D", {
         if (_x isNotEqualTo player && {alive _x}) then {
             private _position = _x modelToWorldVisual [0, 0, 2.05];
             private _distance = round (_playerPosition distance2D _position);
-            drawIcon3D [
-                "\a3\ui_f\data\map\vehicleicons\iconMan_ca.paa",
-                [0.25, 0.78, 1.0, 0.88], _position,
-                0.72, 0.72, 0,
-                format ["%1  %2 m", name _x, _distance],
-                2, 0.030, "RobotoCondensedBold", "center", false
-            ];
+                ["\a3\ui_f\data\map\vehicleicons\iconMan_ca.paa",
+                    [0.25, 0.78, 1.0, 0.88], _position,
+                    0.72, 0.72, 0,
+                    format ["%1  %2 m", name _x, _distance],
+                    2, 0.030, "RobotoCondensedBold", "center", false
+                ] call A3VRHybrid_fnc_proxyStereoDrawIcon;
         };
     } forEach (units group player);
 
@@ -3486,15 +3588,14 @@ A3VRHybrid_proxyMarkerDrawEH = addMissionEventHandler ["Draw3D", {
                     private _distance = round (
                         _playerPosition distance2D _position);
                     private _assigned = _x isEqualTo _current;
-                    drawIcon3D [
-                        "\a3\ui_f\data\igui\cfg\simpletasks\types\default_ca.paa",
+                    ["\a3\ui_f\data\igui\cfg\simpletasks\types\default_ca.paa",
                         if (_assigned) then {
                             [1.0, 0.76, 0.12, 0.98]
                         } else {[1.0, 0.76, 0.12, 0.62]},
                         _position, 0.92, 0.92, 0,
                         format ["%1  %2 m", _title, _distance],
                         2, 0.034, "RobotoCondensedBold", "center", true
-                    ];
+                    ] call A3VRHybrid_fnc_proxyStereoDrawIcon;
                 };
             };
         };
@@ -3513,14 +3614,13 @@ A3VRHybrid_proxyReticleDrawEH = addMissionEventHandler ["Draw3D", {
     private _distance = (getPosWorld A3VRHybrid_proxyCamera) distance _point;
     private _size = (_distance max 0.5) * (missionNamespace getVariable [
         "A3VRHybrid_reticleAngularSize", 0.03]);
-    drawIcon3D [
-        "\a3\ui_f\data\igui\cfg\cursors\weapon_ca.paa",
+    ["\a3\ui_f\data\igui\cfg\cursors\weapon_ca.paa",
         if (A3VRHybrid_proxyReticleClear) then {
             [1, 0.30, 0.18, 0.45]
         } else {[1, 0.30, 0.18, 0.92]},
         _point, _size, _size, 0, "", 2, 0.03, "RobotoCondensed", "center",
         false
-    ];
+    ] call A3VRHybrid_fnc_proxyStereoDrawIcon;
 }];
 
 A3VRHybrid_fnc_proxyCleanup = {
