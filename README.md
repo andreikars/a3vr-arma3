@@ -289,12 +289,12 @@ Console tuning (metres / degrees, applied without a rebuild):
 | `A3VRHybrid_handsRightRotation` | `[0,0,0]` | Weapon-hand [pitch about right, yaw about up, roll about forward] |
 | `A3VRHybrid_handsLeftOffset` | `[0,0,0]` | Free support-hand offset in its own basis [thumb, fingers, back of hand] |
 | `A3VRHybrid_handsLeftRotation` | `[0,0,0]` | Free support-hand rotation |
-| `A3VRHybrid_handsForegripOffset` | `[0,0,-0.03]` | Snapped support-hand offset in the weapon basis |
+| `A3VRHybrid_handsForegripOffset` | `[0,0,0]` | Snapped support-hand offset in the weapon basis |
 | `A3VRHybrid_handsForegripRotation` | `[0,0,0]` | Snapped support-hand rotation |
 | `A3VRHybrid_handsForegripFraction` | `0.58` | Anchor position along the barrel (from the rear) |
 | `A3VRHybrid_handsSnapDistance` / `A3VRHybrid_handsReleaseDistance` | `0.10` / `0.18` | Snap hysteresis |
 | `A3VRHybrid_handsRawModel` | `false` | Build gloves from the raw P3D instead of the class (no collision geometry, textures may differ) |
-| `A3VRHybrid_reticleAngularSize` | `0.03` | Reticle size as a fraction of the viewing distance |
+| `A3VRHybrid_reticleAngularSize` | `0.022` | Reticle size as a fraction of the viewing distance |
 | `A3VRHybrid_stereoResolution` | `1536` | Per-eye RTT texture size (512-4096); a live change rebuilds the two controls |
 | `A3VRHybrid_stereoBrightness` | `1.35` | Stereo RTT brightness multiplier (1.0-2.0); 1.0 disables the lift |
 | `A3VRHybrid_settingStereoDupHud` | `true` | Draw squad/task markers and the barrel reticle twice in stereo, once per eye |
