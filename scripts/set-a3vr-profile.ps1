@@ -10,7 +10,12 @@ param(
 
 $ErrorActionPreference = "Stop"
 $ExpectedAspect = if ($GraphicsPreset -eq "Stereo") { 2.0 } else { 16.0 / 9.0 }
-if ([Math]::Abs(($FovLeft / $FovTop) - $ExpectedAspect) -gt 0.001) {
+# The capture is undistorted when the half-angle tangents match the aspect; the
+# plain ratio is kept so the values documented for the presets stay accepted.
+$RatioAspect = $FovLeft / $FovTop
+$TangentAspect = [Math]::Tan($FovLeft / 2) / [Math]::Tan($FovTop / 2)
+if ([Math]::Abs($RatioAspect - $ExpectedAspect) -gt 0.001 -and
+    [Math]::Abs($TangentAspect - $ExpectedAspect) -gt 0.001) {
     throw "A3VR FOV values must preserve the selected capture aspect ratio ($ExpectedAspect)."
 }
 

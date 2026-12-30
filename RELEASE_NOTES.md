@@ -32,6 +32,14 @@ to the barrel. Native motion, vehicles, menus and cinematics are unchanged.
 
 ## Compatibility notes
 
+- Comfort mono is the default presentation of the start helpers: the complete
+  game frame on one virtual screen, identical for both eyes, with a reversible
+  16:9 graphics profile. Side-by-side stereo (two render-to-texture cameras,
+  2:1 profile) is opt-in through `launch-a3vr.ps1 -Stereo` or
+  `START_A3VR_STEREO_LAUNCHER.cmd`; its gameplay image is darker and softer on
+  Arma 3 2.12 and its per-eye views do not fuse for every player.
+- `set-a3vr-profile.ps1` also accepts an undistorted FOV pair whose half-angle
+  tangents match the capture aspect (for example 1.03 / 1.576896 for 16:9).
 - The shared-memory version between `A3VRRuntime_v31.exe` and
   `A3VRHybridCore_x64.dll` changed (14 -> 15). Always replace both binaries
   together with the PBO.

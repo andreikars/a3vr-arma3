@@ -7,11 +7,13 @@ Arma's D3D11 output in a headset, publishes headset motion through Arma's
 FreeTrack-compatible input path, maps OpenXR motion controllers to native game
 input, and provides an optional controller-absolute weapon proxy.
 
-It does **not** require VorpX and is not a native engine VR port. Gameplay
-stereo is produced with two Arma render-to-texture cameras; menus and
-cinematics use one complete binocular surface so interface controls are not
-split between the eyes. Stop immediately if you experience nausea, headache,
-eye strain, image divergence, or other visual discomfort.
+It does **not** require VorpX and is not a native engine VR port. By default the
+complete game frame is presented in *comfort mono*: one head-locked virtual
+screen that is identical for both eyes. The optional *side-by-side stereo*
+renders the gameplay through two Arma render-to-texture cameras; menus and
+cinematics always use one complete binocular surface so interface controls are
+not split between the eyes. Stop immediately if you experience nausea,
+headache, eye strain, image divergence, or other visual discomfort.
 
 This is an unofficial community project and is not affiliated with Bohemia
 Interactive.
@@ -119,9 +121,13 @@ The runtime name and version are included in A3VR's status after initialization.
 See [the v17 OpenXR compatibility matrix](docs/OPENXR_COMPATIBILITY.md) for
 SteamVR, Virtual Desktop/VDXR, Pimax, PICO, Vive, Index, WMR, and test status.
 
-`START_A3VR.cmd` and `START_A3VR_LAUNCHER.cmd` are optional helpers. With Arma
-closed, they apply the reversible stereo profile and open the official Launcher;
-they do not start a separate SOG, Prairie Fire, Spearhead, or other DLC build.
+`START_A3VR.cmd` and `START_A3VR_LAUNCHER.cmd` are the optional default helpers.
+With Arma closed, they apply a reversible 16:9 graphics profile and open the
+official Launcher in comfort mono. `scripts\launch-a3vr.ps1` accepts
+`-GameDirectory` for a second Arma install, `-MonoPreset Quality` or `Ultra`
+for a sharper mono capture, and `-Stereo` (also
+`START_A3VR_STEREO_LAUNCHER.cmd`) for side-by-side stereo with its 2:1 profile.
+They do not start a separate SOG, Prairie Fire, Spearhead, or other DLC build.
 
 ## Controller bindings
 
@@ -314,9 +320,11 @@ Enhanced, or another addon.
 
 ## Known limitations
 
-- Stereo RTT is experimental and more expensive than the earlier mono surface.
-  PiP must remain enabled. Menus/cinematics temporarily use a single complete
-  binocular image rather than independent per-eye UI cameras.
+- Side-by-side stereo (`-Stereo`) is experimental and more expensive than
+  comfort mono. Its render-to-texture image is darker and softer than the main
+  view on several engines, and the per-eye views do not fuse for every player;
+  PiP must remain enabled for it. Comfort mono is the default because it keeps
+  the complete frame, full brightness and one identical image per eye.
 - This release does not make Arma a native VR renderer. Head/body scale, FOV,
   latency, reprojection, and peripheral distortion can vary by runtime and GPU.
 - FreeTrack may not appear until the A3VR runtime is running or Arma's controller
@@ -376,6 +384,9 @@ Enhanced, or another addon.
 - Stop playing before further adjustment.
 - Recenter once in normal gameplay, not during a menu or cinematic.
 - Confirm no second A3VR/FOV override or stereo injector is active.
+- A dark, soft or non-fusing picture comes from side-by-side stereo; start
+  without `-Stereo`, or try a sharper mono capture with
+  `.\scripts\launch-a3vr.ps1 -MonoPreset Quality -UseArmaLauncher`.
 - Try the `Balanced` profile with Arma closed:
 
 ```powershell

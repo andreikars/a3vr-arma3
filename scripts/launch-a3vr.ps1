@@ -1,5 +1,8 @@
 param(
     [switch]$Windowed,
+    [switch]$Stereo,
+    [ValidateSet("Balanced", "Quality", "Ultra")]
+    [string]$MonoPreset = "Balanced",
     [string]$GameDirectory = "",
     [switch]$UseArmaLauncher,
     [switch]$FastStart
@@ -99,13 +102,25 @@ if (Get-Process -Name "A3VRRuntime_v*" -ErrorAction SilentlyContinue) {
 }
 
 $ProfileTuner = Join-Path $PSScriptRoot "set-a3vr-profile.ps1"
-if (Test-Path -LiteralPath $ProfileTuner) {
-    & $ProfileTuner -GraphicsPreset Stereo -AudioRoute $AudioRoute `
-        -SteamVrManifest $EffectiveRuntimeManifest
+$HasProfileTuner = Test-Path -LiteralPath $ProfileTuner -PathType Leaf
+if ($Stereo) {
+    # Side-by-side stereo renders the gameplay through two Arma render-to-texture
+    # cameras. That image is dark and soft on several engines and the per-eye
+    # views do not fuse for every player, so it is opt-in.
+    if ($HasProfileTuner) {
+        & $ProfileTuner -GraphicsPreset Stereo -AudioRoute $AudioRoute `
+            -SteamVrManifest $EffectiveRuntimeManifest
+    }
+} elseif ($HasProfileTuner) {
+    # Comfort mono shows the complete game frame on one virtual screen that is
+    # identical for both eyes. It needs an ordinary 16:9 capture; the FOV pair
+    # keeps that capture undistorted (tan(fovLeft / 2) / tan(fovTop / 2) = 16/9).
+    & $ProfileTuner -GraphicsPreset $MonoPreset -FovTop 1.03 -FovLeft 1.576896 `
+        -AudioRoute $AudioRoute -SteamVrManifest $EffectiveRuntimeManifest
 }
 
-$env:A3VR_STEREO_MODE = "sbs"
-$env:A3VR_VISUAL_PROFILE = "stereo-rtt-v1"
+$env:A3VR_STEREO_MODE = if ($Stereo) { "sbs" } else { "mono" }
+$env:A3VR_VISUAL_PROFILE = if ($Stereo) { "stereo-rtt-v1" } else { "comfort-mono-v1" }
 $env:A3VR_UI_SCREEN_WIDTH = "5.0"
 $env:A3VR_CONTROLLER_AIM = "1"
 $env:A3VR_CONTROLLER_COUNTS_PER_RADIAN = "900"
