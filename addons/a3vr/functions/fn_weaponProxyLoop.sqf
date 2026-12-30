@@ -192,6 +192,113 @@ A3VRHybrid_proxyInventoryChordLatched = false;
 A3VRHybrid_proxyPreviousHud = [];
 A3VRHybrid_proxyNextHudRefresh = 0;
 A3VRHybrid_proxyHudForced = false;
+/*
+    Engine compatibility. Arma 2.12 is the oldest supported engine. Its parser
+    rejects some commands that newer engines take for granted, and it answers
+    some selection queries only in an older form, so the accepted form is
+    probed once instead of being assumed. Arma version 999 means "unknown".
+*/
+A3VRHybrid_armaVersion = call A3VRHybrid_fnc_engineVersion;
+A3VRHybrid_proxyMemoryLod = -1;
+A3VRHybrid_proxySetDamageForm = -1;
+
+/* Position of a Memory-LOD selection in model space; [] without object. */
+A3VRHybrid_fnc_proxyMemoryPoint = {
+    params ["_object", "_selection"];
+    if (isNull _object || {_selection isEqualTo ""}) exitWith {[]};
+    if (A3VRHybrid_proxyMemoryLod < 0) then {
+        private _point = _object selectionPosition [_selection, 0];
+        A3VRHybrid_proxyMemoryLod = if (_point isEqualType [] &&
+            {count _point isEqualTo 3}) then {0} else {
+            _point = _object selectionPosition [_selection, "Memory"];
+            if (_point isEqualType [] && {count _point isEqualTo 3}) then {
+                1
+            } else {2}
+        };
+        diag_log format ["[A3VR] selectionPosition memory LOD argument: %1",
+            ["numeric", "Memory", "none"] select A3VRHybrid_proxyMemoryLod];
+    };
+    private _lod = A3VRHybrid_proxyMemoryLod;
+    if (_lod isEqualTo 0) exitWith {
+        _object selectionPosition [_selection, 0]
+    };
+    if (_lod isEqualTo 1) exitWith {
+        _object selectionPosition [_selection, "Memory"]
+    };
+    selectionPosition [_object, _selection]
+};
+
+/* Direction and up vectors of a selection in the first geometry LOD; [] when
+   the engine or the model has none. */
+A3VRHybrid_fnc_proxySelectionVectors = {
+    params ["_object", "_selection"];
+    if (isNull _object || {_selection isEqualTo ""}) exitWith {[]};
+    private _vectors = _object selectionVectorDirAndUp [_selection, 1];
+    if (!(_vectors isEqualType []) || {count _vectors < 2}) exitWith {[]};
+    +_vectors
+};
+
+/* Selection names of one model LOD; [] when the engine returns nothing. */
+A3VRHybrid_fnc_proxySelectionNames = {
+    params ["_object", "_lod"];
+    if (isNull _object) exitWith {[]};
+    private _names = _object selectionNames _lod;
+    if (_names isEqualType []) then {_names} else {[]}
+};
+
+/*
+    [damage, effects, killer, instigator, recordLoss] setDamage is probed once
+    on a throwaway object. Arma 2.12 rejects it; the proxy then applies the
+    plain damage value, which keeps the hit but loses the killer attribution.
+*/
+A3VRHybrid_fnc_proxyProbeSetDamage = {
+    if (A3VRHybrid_proxySetDamageForm >= 0) exitWith {};
+    A3VRHybrid_proxySetDamageForm = 1;
+    private _object = "Land_Can_V3_F" createVehicleLocal [0, 0, -1000];
+    if (isNull _object) exitWith {
+        diag_log "[A3VR] setDamage instigator form: unprobed, using plain damage";
+    };
+    _object setDamage [0.5, false, _object, objNull, false];
+    A3VRHybrid_proxySetDamageForm =
+        if ((damage _object) > 0.25) then {0} else {1};
+    deleteVehicle _object;
+    diag_log format ["[A3VR] setDamage instigator form: %1",
+        ["accepted", "unavailable, using plain damage"]
+            select A3VRHybrid_proxySetDamageForm];
+};
+
+// Arma 2.12 has no setAngularVelocity and rejects the literal name while
+// compiling this function, so the call is compiled from a string on engines
+// that have it; a 2.12 casing simply keeps its ejection orientation.
+A3VRHybrid_proxySpinCode = if (A3VRHybrid_armaVersion > 212) then {
+    compile "_this select 0 setAngularVelocity (_this select 1)"
+} else {{}};
+
+/*
+    [magazine, muzzle] pairs of the player's throwables. The throwables command
+    is newer than 2.12 and is compiled from a string for the same reason; 2.12
+    derives the pairs from the muzzle classes of the grenade magazines.
+*/
+A3VRHybrid_proxyThrowablesCode = if (A3VRHybrid_armaVersion > 212) then {
+    compile "throwables player"
+} else {{[]}};
+A3VRHybrid_fnc_proxyThrowables = {
+    private _available = call A3VRHybrid_proxyThrowablesCode;
+    if (_available isEqualType [] && {count _available > 0}) exitWith {
+        _available
+    };
+    _available = [];
+    {
+        private _muzzles = getArray (configFile >> "CfgMagazines" >> _x >>
+            "muzzles");
+        if (count _muzzles > 0 && {(_muzzles # 0) isNotEqualTo "this"} &&
+            {isClass (configFile >> "CfgMagazines" >> _x >> (_muzzles # 0))}) then {
+            _available pushBack [_x, _muzzles # 0];
+        };
+    } forEach (magazines player);
+    _available
+};
+
 A3VRHybrid_fnc_proxyToReference = {
     params ["_vector"];
     [
@@ -473,8 +580,8 @@ A3VRHybrid_fnc_proxyFindInteractionDoor = {
                     _actionName, _positionName, _statement, _description];
                 if ((_search find "door") >= 0 &&
                     {_positionName isNotEqualTo ""}) then {
-                    private _local = _building selectionPosition
-                        [_positionName, "Memory"];
+                    private _local = [_building, _positionName] call
+                        A3VRHybrid_fnc_proxyMemoryPoint;
                     private _world = _building modelToWorldVisualWorld _local;
                     private _toward = _world vectorDiff _eye;
                     private _along = _toward vectorDotProduct _forward;
@@ -942,9 +1049,9 @@ A3VRHybrid_fnc_proxyRelayIncomingBulletDamage = {
     };
 
     private _pelvis = player modelToWorldVisualWorld
-        (selectionPosition [player, "pelvis", 0]);
+        ([player, "pelvis"] call A3VRHybrid_fnc_proxyMemoryPoint);
     private _chest = player modelToWorldVisualWorld
-        (selectionPosition [player, "spine3", 0]);
+        ([player, "spine3"] call A3VRHybrid_fnc_proxyMemoryPoint);
     private _head = eyePos player;
     private _capsules = [
         [_pelvis, 0.38, 1.00, "body"],
@@ -985,8 +1092,15 @@ A3VRHybrid_fnc_proxyRelayIncomingBulletDamage = {
                         (_hit # 0)) max 0.035 min 0.65;
                     private _oldDamage = damage player;
                     private _newDamage = (_oldDamage + _increment) min 1;
-                    player setDamage [
-                        _newDamage, true, _shooter, _shooter, false];
+                    if (A3VRHybrid_proxySetDamageForm < 0) then {
+                        call A3VRHybrid_fnc_proxyProbeSetDamage;
+                    };
+                    if (A3VRHybrid_proxySetDamageForm isEqualTo 0) then {
+                        player setDamage [
+                            _newDamage, true, _shooter, _shooter, false];
+                    } else {
+                        player setDamage _newDamage;
+                    };
                     // The scripted camera does not inherit Arma's normal
                     // first-person hit kick.  Keep this deliberately subtle:
                     // enough to register an impact without a violent VR jolt.
@@ -1460,7 +1574,7 @@ A3VRHybrid_fnc_proxyWeaponProxyName = {
     ];
     private _index = (([1, 4, 4096] find _type) + 1) max 0;
     private _preferred = _names # (_index min 3);
-    private _available = _object selectionNames 1;
+    private _available = [_object, 1] call A3VRHybrid_fnc_proxySelectionNames;
     private _matched = _available findIf {
         (toLower _x) isEqualTo (toLower _preferred)
     };
@@ -1484,7 +1598,7 @@ A3VRHybrid_fnc_proxyFindHolderProxy = {
     params ["_holder"];
     private _result = "";
     {
-        private _names = _holder selectionNames _x;
+        private _names = [_holder, _x] call A3VRHybrid_fnc_proxySelectionNames;
         private _index = _names findIf {
             private _name = toLower _x;
             (_name find "proxy:" isEqualTo 0) &&
@@ -1511,7 +1625,7 @@ A3VRHybrid_fnc_proxyFindLinkProxy = {
     };
     private _result = "";
     {
-        private _names = _object selectionNames _x;
+        private _names = [_object, _x] call A3VRHybrid_fnc_proxySelectionNames;
         private _index = _names findIf {
             private _name = toLower _x;
             (_name find "proxy:" isEqualTo 0) &&
@@ -1533,7 +1647,7 @@ A3VRHybrid_fnc_proxyCollectFlashSelections = {
                 {(_name find "muzzleflash") >= 0}) then {
                 _result pushBackUnique _x;
             };
-        } forEach (_object selectionNames _lod);
+        } forEach ([_object, _lod] call A3VRHybrid_fnc_proxySelectionNames);
     };
     {
         _result pushBackUnique _x;
@@ -1874,8 +1988,8 @@ A3VRHybrid_fnc_proxyEjectCasing = {
         private _start = [];
         private _end = [];
         {
-            private _candidate = _modelSource selectionPosition
-                [_x, "Memory"];
+            private _candidate = [_modelSource, _x] call
+                A3VRHybrid_fnc_proxyMemoryPoint;
             private _candidateForward =
                 _candidate vectorDotProduct _modelForward;
             private _candidateRight =
@@ -1896,8 +2010,8 @@ A3VRHybrid_fnc_proxyEjectCasing = {
             };
         } forEach _startNames;
         {
-            private _candidate = _modelSource selectionPosition
-                [_x, "Memory"];
+            private _candidate = [_modelSource, _x] call
+                A3VRHybrid_fnc_proxyMemoryPoint;
             if (vectorMagnitude _candidate > 0.01) exitWith {_end = _candidate;};
         } forEach _endNames;
         if (count _start >= 3) then {
@@ -1964,8 +2078,10 @@ A3VRHybrid_fnc_proxyEjectCasing = {
         };
     };
 
-    private _object = createVehicleLocal [
-        _cartridge, ASLToAGL _position, [], 0, "CAN_COLLIDE"];
+    // The array form of createVehicleLocal only parses on Arma 3 newer than
+    // 2.12; the binary form creates the same local object and the exact world
+    // position is set on the next line anyway.
+    private _object = _cartridge createVehicleLocal (ASLToAGL _position);
     if (isNull _object) exitWith {};
     _object setPosWorld _position;
     _object setVectorDirAndUp [_ejectDirection, _up];
@@ -1995,8 +2111,8 @@ A3VRHybrid_fnc_proxyEjectCasing = {
         uiSleep 0.001;
         if (!isNull _casing) then {_casing setVelocity _velocity;};
     };
-    _object setAngularVelocity [
-        random [-18, 0, 18], random [-22, 0, 22], random [-16, 0, 16]];
+    [_object, [random [-18, 0, 18], random [-22, 0, 22],
+        random [-16, 0, 16]]] call A3VRHybrid_proxySpinCode;
     A3VRHybrid_proxyCasings pushBack [_object, diag_tickTime + 6];
     if (count A3VRHybrid_proxyCasings > 48) then {
         private _old = A3VRHybrid_proxyCasings deleteAt 0;
@@ -2063,10 +2179,10 @@ A3VRHybrid_fnc_proxyCreateAttachments = {
             };
             if (_selection isNotEqualTo "" &&
                 {_model isNotEqualTo ""}) then {
-                private _vectors = _weaponObject
-                    selectionVectorDirAndUp [_selection, 1];
-                private _origin = selectionPosition [
-                    _weaponObject, _selection, 0];
+                private _vectors = [_weaponObject, _selection] call
+                    A3VRHybrid_fnc_proxySelectionVectors;
+                private _origin = [_weaponObject, _selection] call
+                    A3VRHybrid_fnc_proxyMemoryPoint;
                 if (count _vectors >= 2) then {
                     private _object = createSimpleObject [
                         _model, _position, true];
@@ -2132,7 +2248,8 @@ A3VRHybrid_fnc_proxyCreateMagazine = {
     ] call A3VRHybrid_fnc_proxyFindLinkProxy;
     if (_selection isEqualTo "") then {
         {
-            private _names = _weaponObject selectionNames _x;
+            private _names = [_weaponObject, _x] call
+                A3VRHybrid_fnc_proxySelectionNames;
             private _index = _names findIf {
                 private _name = toLower _x;
                 (_name find "proxy:" isEqualTo 0) && {
@@ -2151,14 +2268,16 @@ A3VRHybrid_fnc_proxyCreateMagazine = {
         ];
     };
 
-    private _vectors = _weaponObject selectionVectorDirAndUp [_selection, 1];
+    private _vectors = [_weaponObject, _selection] call
+        A3VRHybrid_fnc_proxySelectionVectors;
     if (count _vectors < 2) exitWith {
         diag_log format [
             "[A3VR] Proxy magazine mount has no basis class=%1 selection=%2",
             _magazineClass, _selection
         ];
     };
-    private _origin = selectionPosition [_weaponObject, _selection, 0];
+    private _origin = [_weaponObject, _selection] call
+        A3VRHybrid_fnc_proxyMemoryPoint;
     private _object = createSimpleObject [_model, _position, true];
     if (isNull _object) exitWith {
         diag_log format [
@@ -2194,10 +2313,10 @@ A3VRHybrid_fnc_proxyPlaceAttachments = {
                 {_mountKind isEqualTo "proxy"} &&
                 {_selection isNotEqualTo ""} &&
                 {!isNull A3VRHybrid_proxyVisual}) then {
-                private _animatedVectors = A3VRHybrid_proxyVisual
-                    selectionVectorDirAndUp [_selection, 1];
-                private _animatedOrigin = selectionPosition [
-                    A3VRHybrid_proxyVisual, _selection, 0];
+                private _animatedVectors = [A3VRHybrid_proxyVisual,
+                    _selection] call A3VRHybrid_fnc_proxySelectionVectors;
+                private _animatedOrigin = [A3VRHybrid_proxyVisual,
+                    _selection] call A3VRHybrid_fnc_proxyMemoryPoint;
                 if (count _animatedVectors >= 2 &&
                     {vectorMagnitude (_animatedVectors # 0) > 0.5} &&
                     {vectorMagnitude (_animatedVectors # 1) > 0.5} &&
@@ -2325,7 +2444,8 @@ A3VRHybrid_fnc_proxyResolveMount = {
     params ["_object", "_selection", "_modelForward", "_modelUp",
         "_modelMuzzle"];
     if (isNull _object || {_selection isEqualTo ""}) exitWith {[]};
-    private _vectors = _object selectionVectorDirAndUp [_selection, 1];
+    private _vectors = [_object, _selection] call
+        A3VRHybrid_fnc_proxySelectionVectors;
     if (count _vectors < 2) exitWith {[]};
     private _proxyForward = vectorNormalized (_vectors # 0);
     private _proxyUp = vectorNormalized (_vectors # 1);
@@ -2336,7 +2456,8 @@ A3VRHybrid_fnc_proxyResolveMount = {
     if (vectorMagnitude _proxyForward < 0.5 ||
         {vectorMagnitude _proxyUp < 0.5}) exitWith {[]};
 
-    private _origin = selectionPosition [_object, _selection, 0];
+    private _origin = [_object, _selection] call
+        A3VRHybrid_fnc_proxyMemoryPoint;
     private _transform = {
         params ["_vector"];
         [_proxyRight, _proxyForward, _proxyUp, _vector] call
@@ -2480,10 +2601,10 @@ A3VRHybrid_fnc_proxyCreateVisual = {
     private _backName = getText (_config >> "muzzleEnd");
     if (_muzzleName isEqualTo "") then {_muzzleName = "usti hlavne";};
     if (_backName isEqualTo "") then {_backName = "konec hlavne";};
-    private _muzzle = A3VRHybrid_proxyGeometry selectionPosition
-        [_muzzleName, "Memory"];
-    private _back = A3VRHybrid_proxyGeometry selectionPosition
-        [_backName, "Memory"];
+    private _muzzle = [A3VRHybrid_proxyGeometry, _muzzleName] call
+        A3VRHybrid_fnc_proxyMemoryPoint;
+    private _back = [A3VRHybrid_proxyGeometry, _backName] call
+        A3VRHybrid_fnc_proxyMemoryPoint;
     private _modelForward = _muzzle vectorDiff _back;
     if (vectorMagnitude _modelForward < 0.05) then {
         private _bounds = boundingBoxReal A3VRHybrid_proxyGeometry;
@@ -2756,7 +2877,7 @@ A3VRHybrid_fnc_proxyHandsBuild = {
         {
             {
                 _names pushBackUnique _x;
-            } forEach (_object selectionNames _x);
+            } forEach ([_object, _x] call A3VRHybrid_fnc_proxySelectionNames);
         } forEach [0, 1, 2, 3, 4, 5, 6];
         private _prefix = _side + "hand";
         private _kept = _names select {
@@ -3530,6 +3651,7 @@ A3VRHybrid_fnc_proxyActivate = {
     // Manual reload remains available, but the engine must not start one when
     // the last mirrored round reaches zero in the hidden proxy mode.
     player enableReload false;
+    call A3VRHybrid_fnc_proxyProbeSetDamage;
     if (A3VRHybrid_proxyPlayerDamageEH >= 0) then {
         player removeEventHandler
             ["Dammaged", A3VRHybrid_proxyPlayerDamageEH];
@@ -4311,7 +4433,7 @@ A3VRHybrid_proxyEachFrame = addMissionEventHandler ["EachFrame", {
         };
     };
     if (_grenade && {!_grenadeOld}) then {
-        private _available = throwables player;
+        private _available = call A3VRHybrid_fnc_proxyThrowables;
         if (count _available > 0) then {
             private _throwable = _available # 0;
             if (count _throwable > 1) then {

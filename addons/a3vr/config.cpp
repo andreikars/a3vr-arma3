@@ -34,6 +34,7 @@ class CfgFunctions {
             file = "\a3vr_hybrid\functions";
             class preStart { preStart = 1; };
             class postInit { postInit = 1; };
+            class engineVersion {};
             class trackingLoop {};
             class stereoLoop {};
             class gameContextLoop {};

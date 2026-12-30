@@ -108,7 +108,8 @@ A3VRHybrid_fnc_stereoResolveHalfIpd = {
 A3VRHybrid_fnc_stereoEnsure = {
     private _display = findDisplay 46;
     if (isNull _display) exitWith {false};
-    if (!isPiPEnabled) exitWith {
+    // isPiPEnabled is absent on Arma 2.12, which is assumed to have PiP on.
+    if (A3VRHybrid_armaVersion > 212 && {!isPiPEnabled}) exitWith {
         if (!A3VRHybrid_stereoPiPWarning) then {
             A3VRHybrid_stereoPiPWarning = true;
             systemChat "A3VR stereo needs Picture-in-Picture enabled.";

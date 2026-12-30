@@ -39,8 +39,14 @@ to the barrel. Native motion, vehicles, menus and cinematics are unchanged.
   the native solver output, so the `grip_*` calibration keys in
   `a3vr-motion.ini` no longer affect the VR proxy weapon (they still feed the
   native motion servo).
-- The VR proxy requires Arma 3 newer than 2.12: its function already used
-  `createVehicleLocal`, which the 2.12 parser rejects.
+- Arma 3 2.12 is supported. Its parser rejects three constructs that newer
+  engines accept, so the addon uses the binary form of `createVehicleLocal`,
+  compiles `setAngularVelocity` and `throwables` from strings only on engines
+  newer than 2.12 (a 2.12 casing keeps its ejection orientation and grenade
+  muzzles come from the magazines), and probes once which
+  `selectionPosition` LOD argument and which `setDamage` form the engine
+  answers to. The RPT lines `[A3VR] selectionPosition memory LOD argument` and
+  `[A3VR] setDamage instigator form` record the result.
 
 ## Validation recorded for this release
 
@@ -50,6 +56,11 @@ to the barrel. Native motion, vehicles, menus and cinematics are unchanged.
 - Bracket/string balance check over every changed SQF file.
 - Arma 3 2.22 loaded the packaged PBO and compiled every function at startup
   without script errors (headless launch, no headset).
+- Arma 3 2.12.150301 loads the extension DLL, starts the runtime and captures
+  the D3D11 backbuffer (headless launch, no headset). In a mission on 2.12 the
+  proxy activates, the tracked gloves are built from the uniform model and the
+  RPT shows no script errors; the side-by-side stereo image is darker and
+  softer there than on 2.22, which is why comfort mono is the default.
 
 ## Important limitations
 

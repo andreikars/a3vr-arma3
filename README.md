@@ -81,10 +81,14 @@ Interactive.
 ## Requirements
 
 - Windows 10 or 11, x64.
-- 64-bit Arma 3, newer than 2.12. The VR proxy uses `createVehicleLocal`,
-  which the 2.12.150301 parser rejects (the whole proxy function then fails to
-  compile); `selectionPosition` LOD names used by the gloves need 2.08 or
-  newer.
+- 64-bit Arma 3, version 2.12 or newer. On 2.12 the addon avoids three
+  constructs its parser rejects (`createVehicleLocal [...]`,
+  `setAngularVelocity`, `throwables`) and probes once which
+  `selectionPosition` LOD argument and `setDamage` form the engine accepts;
+  the RPT lines `[A3VR] selectionPosition memory LOD argument` and
+  `[A3VR] setDamage instigator form` record the outcome. 2.22 is the
+  reference build; on 2.12 the addon loads, compiles and runs the proxy, but
+  gameplay there is still being validated.
 - A working OpenXR headset/runtime.
 - Arma's FreeTrack controller enabled when it appears in the controller list.
 - BattlEye disabled.

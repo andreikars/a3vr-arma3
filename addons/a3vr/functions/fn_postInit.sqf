@@ -73,6 +73,7 @@ missionNamespace setVariable [
     "A3VRHybrid_proxyMotionEnabled",
     profileNamespace getVariable ["A3VR_settingMotionAim", true], false];
 call A3VRHybrid_fnc_applySettings;
+A3VRHybrid_armaVersion = call A3VRHybrid_fnc_engineVersion;
 
 [] spawn A3VRHybrid_fnc_trackingLoop;
 [] spawn A3VRHybrid_fnc_gameContextLoop;
