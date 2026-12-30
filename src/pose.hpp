@@ -85,6 +85,9 @@ struct TrackingSnapshot {
     std::uint32_t controller_buttons{};
     MotionAimMode motion_aim_mode{MotionAimMode::legacy_relative};
     WeaponPoseTarget weapon_target{};
+    // Palm-centred controller poses used to place the tracked hands. Each entry
+    // falls back to the aim pose when a runtime offers no grip pose.
+    std::array<TrackedPose, 2> hand_grips{};
 };
 
 // OpenXR: +X right, +Y up, -Z forward.

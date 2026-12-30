@@ -21,6 +21,12 @@ private _motion = missionNamespace getVariable [
     "A3VRHybrid_proxyMotionEnabled", true];
 private _debug = missionNamespace getVariable [
     "A3VRHybrid_debugEnabled", false];
+private _hands = missionNamespace getVariable [
+    "A3VRHybrid_settingTrackedHands", true];
+private _supportHand = missionNamespace getVariable [
+    "A3VRHybrid_settingSupportHand", "foregrip"];
+private _reticle = missionNamespace getVariable [
+    "A3VRHybrid_settingWeaponReticle", true];
 
 if !(_aim in ["right", "left"]) then {_aim = "right";};
 if !(_pointer in ["controller", "head"]) then {_pointer = "head";};
@@ -33,6 +39,9 @@ if !(_recoil in ["off", "comfort", "normal"]) then {
     _recoil = "normal";
 };
 if !(_motion isEqualType true) then {_motion = true;};
+if !(_hands isEqualType true) then {_hands = true;};
+if !(_supportHand in ["foregrip", "free"]) then {_supportHand = "foregrip";};
+if !(_reticle isEqualType true) then {_reticle = true;};
 
 missionNamespace setVariable ["A3VRHybrid_settingAimSource", _aim, false];
 missionNamespace setVariable ["A3VRHybrid_settingPointerSource", _pointer, false];
@@ -43,6 +52,11 @@ missionNamespace setVariable [
 missionNamespace setVariable [
     "A3VRHybrid_settingOpticFallback", _opticFallback, false];
 missionNamespace setVariable ["A3VRHybrid_settingHandsRig", "off", false];
+missionNamespace setVariable ["A3VRHybrid_settingTrackedHands", _hands, false];
+missionNamespace setVariable [
+    "A3VRHybrid_settingSupportHand", _supportHand, false];
+missionNamespace setVariable [
+    "A3VRHybrid_settingWeaponReticle", _reticle, false];
 missionNamespace setVariable [
     "A3VRHybrid_settingProxyHud", _proxyHud, false];
 missionNamespace setVariable [
@@ -51,10 +65,10 @@ missionNamespace setVariable [
     "A3VRHybrid_proxyMotionEnabled", _motion, false];
 missionNamespace setVariable ["A3VRHybrid_debugEnabled", _debug, false];
 
-// The avatar selection-cutout experiment is retired. Keep proxy cleanup
-// unconditional to migrate an already-running session.
-if (!(isNil "A3VRHybrid_fnc_proxyDeleteHands")) then {
-    call A3VRHybrid_fnc_proxyDeleteHands;
+// The retired arm-cutout experiment must stay gone; the tracked glove cutouts
+// are rebuilt (or removed) by the proxy loop from the setting above.
+if (!(isNil "A3VRHybrid_fnc_proxyHandsEnsure")) then {
+    call A3VRHybrid_fnc_proxyHandsEnsure;
 };
 if (!(isNil "A3VRHybrid_fnc_proxySetRenderMode")) then {
     call A3VRHybrid_fnc_proxySetRenderMode;
@@ -79,6 +93,9 @@ profileNamespace setVariable ["A3VR_settingUiSize", _uiSize];
 profileNamespace setVariable ["A3VR_settingMovementDirection", _movement];
 profileNamespace setVariable ["A3VR_settingOpticFallback", _opticFallback];
 profileNamespace setVariable ["A3VR_settingHandsRig", "off"];
+profileNamespace setVariable ["A3VR_settingTrackedHands", _hands];
+profileNamespace setVariable ["A3VR_settingSupportHand", _supportHand];
+profileNamespace setVariable ["A3VR_settingWeaponReticle", _reticle];
 profileNamespace setVariable ["A3VR_settingProxyHud", _proxyHud];
 profileNamespace setVariable ["A3VR_settingExternalArms", false];
 profileNamespace setVariable ["A3VR_settingRecoil", _recoil];
@@ -86,7 +103,7 @@ profileNamespace setVariable ["A3VR_settingMotionAim", _motion];
 saveProfileNamespace;
 
 diag_log format [
-    "[A3VR] Settings: aim=%1 pointer=%2 turn=%3 ui=%4 movement=%5 opticFallback=%6 proxyHud=%7 recoil=%8 debug=%9 motion=%10",
+    "[A3VR] Settings: aim=%1 pointer=%2 turn=%3 ui=%4 movement=%5 opticFallback=%6 proxyHud=%7 recoil=%8 debug=%9 motion=%10 hands=%11 supportHand=%12 reticle=%13",
     _aim, _pointer, _turn, _uiSize, _movement, _opticFallback,
-    _proxyHud, _recoil, _debug, _motion
+    _proxyHud, _recoil, _debug, _motion, _hands, _supportHand, _reticle
 ];

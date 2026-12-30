@@ -79,6 +79,28 @@ switch (_setting) do {
                 "A3VRHybrid_proxyMotionEnabled", true]), false];
         A3VRHybrid_proxyFrozenTarget = [];
     };
+    case "hands": {
+        missionNamespace setVariable [
+            "A3VRHybrid_settingTrackedHands",
+            !(missionNamespace getVariable [
+                "A3VRHybrid_settingTrackedHands", true]), false];
+    };
+    case "supporthand": {
+        private _current = missionNamespace getVariable [
+            "A3VRHybrid_settingSupportHand", "foregrip"];
+        missionNamespace setVariable [
+            "A3VRHybrid_settingSupportHand",
+            [_current, ["foregrip", "free"]] call _cycle, false];
+        if (!(isNil "A3VRHybrid_proxyHandSnapped")) then {
+            A3VRHybrid_proxyHandSnapped = false;
+        };
+    };
+    case "reticle": {
+        missionNamespace setVariable [
+            "A3VRHybrid_settingWeaponReticle",
+            !(missionNamespace getVariable [
+                "A3VRHybrid_settingWeaponReticle", true]), false];
+    };
     case "debug": {
         missionNamespace setVariable [
             "A3VRHybrid_debugEnabled",

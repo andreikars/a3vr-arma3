@@ -470,6 +470,8 @@ bool OpenXrTracker::create_actions() {
     };
     if (!create_action(XR_ACTION_TYPE_POSE_INPUT, "hand_pose", "Hand pose",
                        hand_paths_.data(), 2, hand_pose_action_) ||
+        !create_action(XR_ACTION_TYPE_POSE_INPUT, "grip_pose", "Grip pose",
+                       hand_paths_.data(), 2, grip_pose_action_) ||
         !create_action(XR_ACTION_TYPE_FLOAT_INPUT, "fire", "Fire",
                        &hand_paths_[1], 1, fire_action_) ||
         !create_action(XR_ACTION_TYPE_FLOAT_INPUT, "aim", "Aim down sights",
@@ -542,6 +544,8 @@ bool OpenXrTracker::create_actions() {
     suggest_profile("/interaction_profiles/oculus/touch_controller", {
         {hand_pose_action_, "/user/hand/left/input/aim/pose"},
         {hand_pose_action_, "/user/hand/right/input/aim/pose"},
+        {grip_pose_action_, "/user/hand/left/input/grip/pose"},
+        {grip_pose_action_, "/user/hand/right/input/grip/pose"},
         {fire_action_, "/user/hand/right/input/trigger/value"},
         {aim_action_, "/user/hand/right/input/squeeze"},
         {left_trigger_action_, "/user/hand/left/input/trigger/value"},
@@ -565,6 +569,8 @@ bool OpenXrTracker::create_actions() {
     suggest_profile("/interaction_profiles/valve/index_controller", {
         {hand_pose_action_, "/user/hand/left/input/aim/pose"},
         {hand_pose_action_, "/user/hand/right/input/aim/pose"},
+        {grip_pose_action_, "/user/hand/left/input/grip/pose"},
+        {grip_pose_action_, "/user/hand/right/input/grip/pose"},
         {fire_action_, "/user/hand/right/input/trigger/value"},
         {aim_action_, "/user/hand/right/input/squeeze"},
         {left_trigger_action_, "/user/hand/left/input/trigger/value"},
@@ -588,6 +594,8 @@ bool OpenXrTracker::create_actions() {
     suggest_profile("/interaction_profiles/htc/vive_controller", {
         {hand_pose_action_, "/user/hand/left/input/aim/pose"},
         {hand_pose_action_, "/user/hand/right/input/aim/pose"},
+        {grip_pose_action_, "/user/hand/left/input/grip/pose"},
+        {grip_pose_action_, "/user/hand/right/input/grip/pose"},
         {fire_action_, "/user/hand/right/input/trigger/value"},
         {aim_action_, "/user/hand/right/input/squeeze"},
         {left_trigger_action_, "/user/hand/left/input/trigger/value"},
@@ -608,6 +616,8 @@ bool OpenXrTracker::create_actions() {
     suggest_profile("/interaction_profiles/microsoft/motion_controller", {
         {hand_pose_action_, "/user/hand/left/input/aim/pose"},
         {hand_pose_action_, "/user/hand/right/input/aim/pose"},
+        {grip_pose_action_, "/user/hand/left/input/grip/pose"},
+        {grip_pose_action_, "/user/hand/right/input/grip/pose"},
         {fire_action_, "/user/hand/right/input/trigger/value"},
         {aim_action_, "/user/hand/right/input/squeeze"},
         {left_trigger_action_, "/user/hand/left/input/trigger/value"},
@@ -626,10 +636,15 @@ bool OpenXrTracker::create_actions() {
         {haptic_action_, "/user/hand/right/output/haptic"},
     });
 
+    // Every profile below exposes a palm-centred grip pose next to aim/pose.
+    // khr/simple-controller and bytedance/pico_g3_controller do not; suggesting
+    // the path there would reject the whole binding list for that profile.
     auto suggest_touch_style_profile = [&](const char* profile_name) {
         suggest_profile(profile_name, {
             {hand_pose_action_, "/user/hand/left/input/aim/pose"},
             {hand_pose_action_, "/user/hand/right/input/aim/pose"},
+            {grip_pose_action_, "/user/hand/left/input/grip/pose"},
+            {grip_pose_action_, "/user/hand/right/input/grip/pose"},
             {fire_action_, "/user/hand/right/input/trigger/value"},
             {aim_action_, "/user/hand/right/input/squeeze"},
             {left_trigger_action_, "/user/hand/left/input/trigger/value"},
@@ -688,6 +703,16 @@ bool OpenXrTracker::create_actions() {
         action_space_info.poseInActionSpace.orientation.w = 1.0F;
         if (!xr_ok(xrCreateActionSpace(session_, &action_space_info, &hand_spaces_[index]))) {
             set_error("cannot create hand action space");
+            return false;
+        }
+    }
+    for (std::size_t index = 0; index < grip_spaces_.size(); ++index) {
+        XrActionSpaceCreateInfo action_space_info{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+        action_space_info.action = grip_pose_action_;
+        action_space_info.subactionPath = hand_paths_[index];
+        action_space_info.poseInActionSpace.orientation.w = 1.0F;
+        if (!xr_ok(xrCreateActionSpace(session_, &action_space_info, &grip_spaces_[index]))) {
+            set_error("cannot create grip action space");
             return false;
         }
     }
@@ -919,6 +944,25 @@ void OpenXrTracker::run_frame() {
                         frame_state.predictedDisplayTime, &location))) {
                     (index == 0 ? next.left_hand : next.right_hand) = convert_pose(location);
                 }
+            }
+        }
+        for (std::size_t index = 0; index < grip_spaces_.size(); ++index) {
+            TrackedPose& grip = next.hand_grips[index];
+            XrActionStateGetInfo state_info{XR_TYPE_ACTION_STATE_GET_INFO};
+            state_info.action = grip_pose_action_;
+            state_info.subactionPath = hand_paths_[index];
+            XrActionStatePose state{XR_TYPE_ACTION_STATE_POSE};
+            if (xr_ok(xrGetActionStatePose(session_, &state_info, &state)) && state.isActive) {
+                XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
+                if (xr_ok(xrLocateSpace(grip_spaces_[index], local_space_,
+                        frame_state.predictedDisplayTime, &location))) {
+                    grip = convert_pose(location);
+                }
+            }
+            // Profiles without a grip pose (simple controller, PICO G3) keep the
+            // action inactive. Let the hand follow the aim pose in that case.
+            if (!grip.position_valid || !grip.orientation_valid) {
+                grip = (index == 0 ? next.left_hand : next.right_hand);
             }
         }
 
@@ -1276,13 +1320,17 @@ void OpenXrTracker::shutdown() {
         if (space != XR_NULL_HANDLE) xrDestroySpace(space);
         space = XR_NULL_HANDLE;
     }
+    for (auto& space : grip_spaces_) {
+        if (space != XR_NULL_HANDLE) xrDestroySpace(space);
+        space = XR_NULL_HANDLE;
+    }
     if (view_space_ != XR_NULL_HANDLE) xrDestroySpace(view_space_);
     if (local_space_ != XR_NULL_HANDLE) xrDestroySpace(local_space_);
     const std::array actions{
-        hand_pose_action_, fire_action_, aim_action_, left_trigger_action_,
-        left_squeeze_action_, left_thumb_touch_action_, move_action_, move_x_action_,
-        move_y_action_, right_move_action_, right_move_x_action_,
-        right_move_y_action_, sprint_action_,
+        hand_pose_action_, grip_pose_action_, fire_action_, aim_action_,
+        left_trigger_action_, left_squeeze_action_, left_thumb_touch_action_,
+        move_action_, move_x_action_, move_y_action_, right_move_action_,
+        right_move_x_action_, right_move_y_action_, sprint_action_,
         reload_action_, fire_mode_action_, swap_weapon_action_, interact_action_,
         vault_action_, haptic_action_,
     };
@@ -1299,8 +1347,9 @@ void OpenXrTracker::shutdown() {
     supports_vive_cosmos_controller_ = false;
     supports_vive_focus3_controller_ = false;
     view_space_ = local_space_ = XR_NULL_HANDLE;
-    hand_pose_action_ = fire_action_ = aim_action_ = left_trigger_action_ =
-        left_squeeze_action_ = left_thumb_touch_action_ = move_action_ = XR_NULL_HANDLE;
+    hand_pose_action_ = grip_pose_action_ = fire_action_ = aim_action_ =
+        left_trigger_action_ = left_squeeze_action_ = left_thumb_touch_action_ =
+        move_action_ = XR_NULL_HANDLE;
     move_x_action_ = move_y_action_ = XR_NULL_HANDLE;
     right_move_action_ = right_move_x_action_ = right_move_y_action_ = XR_NULL_HANDLE;
     sprint_action_ = reload_action_ = fire_mode_action_ = XR_NULL_HANDLE;

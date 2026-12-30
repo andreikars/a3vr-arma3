@@ -91,10 +91,6 @@ static_assert(sizeof(FreeTrackData) == 92);
 FreeTrackPose to_freetrack_pose(
     const TrackedPose& pose, const float rotation_gain) noexcept {
     const Vec3 forward = normalized(rotate(pose.orientation, {0.0F, 0.0F, -1.0F}));
-    // Extract yaw from the quaternion's world-up twist instead of from the
-    // projected forward vector. Looking past straight up otherwise makes the
-    // forward vector cross the pole and injects an instantaneous 180-degree
-    // yaw flip. Pitch uses a bounded elevation, so the camera cannot invert.
     const float canonical_sign = pose.orientation.w < 0.0F ? -1.0F : 1.0F;
     const float twist_w = pose.orientation.w * canonical_sign;
     const float twist_y = pose.orientation.y * canonical_sign;

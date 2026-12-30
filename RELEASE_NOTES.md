@@ -1,44 +1,70 @@
-# A3VR Hybrid 1.0.2
+# A3VR Hybrid 1.1.0
 
-This release stabilizes the stereo presentation path used by the
-controller-absolute VR proxy. It keeps the runtime-neutral OpenXR selection
-from 1.0.1, so Meta OpenXR, SteamVR, VDXR, Pimax OpenXR, PICO OpenXR, WMR, and
-other conformant runtimes continue to be selected by Windows rather than by a
-packaged machine-specific override.
+This release decouples head and hand aim in the controller-absolute VR proxy,
+adds tracked gloves for both controllers and moves the reticle from the view
+to the barrel. Native motion, vehicles, menus and cinematics are unchanged.
 
 ## Highlights
 
-- Stamps each completed Arma backbuffer with the latest valid per-eye OpenXR
-  poses associated with that captured frame.
-- Submits controller-absolute proxy gameplay from the captured local-space
-  pose, allowing the active OpenXR compositor to reproject the older image to
-  the current headset pose.
-- Refreshes the pose stamp for every presented frame even when the shared D3D11
-  texture handle remains unchanged.
-- Limits the new path to the VR proxy. Native motion, vehicles, menus, and
-  cinematics retain the established view-space presentation path.
-- Leaves addon/SQF gameplay, HUD framing, FOV profiles, controller bindings,
-  audio routing, and runtime selection unchanged from the main baseline.
+- **Independent head and hands.** The weapon follows the configured
+  controller's aim pose, the camera follows the head, and the hidden body
+  follows the configured movement reference (head or smooth-turn yaw) instead
+  of turning toward the weapon when the stick is released.
+- **Rotation-invariant proxy base.** Camera, weapon and gloves are re-based on
+  the body's ground position at live eye height, so body turns no longer drag
+  the camera or the weapon.
+- **Barrel reticle.** A ray from the projectile spawn point ends at the first
+  solid `GEOM`/`FIRE` hit; the reticle is drawn there at a constant angular
+  size. Toggle: *Weapon reticle* (default on).
+- **Tracked gloves.** Two rigid cutouts of the avatar's own uniform model follow
+  the OpenXR grip poses of both controllers, carry the live textures and move
+  with the weapon through recoil. Toggle: *Tracked hands* (default on).
+- **Support hand snap.** The support glove latches onto the underbarrel mount
+  or 58 % of the barrel length (beside the grip for pistols) with 10 cm / 18 cm
+  hysteresis. Toggle: *Support hand* (default *Foregrip snap*).
+- **OpenXR grip poses.** `grip/pose` is bound for Oculus Touch, Valve Index,
+  HTC Vive, WMR, PICO Neo 3 / PICO 4 / PICO Ultra, Vive Cosmos and Focus 3
+  profiles. `khr/simple-controller` and PICO G3 have no grip pose and fall back
+  to the aim pose. The tracking sample gains element 11, `[gripLeft, gripRight]`.
+- Settings panel extended to 14 rows; the new settings persist in the profile.
+- `scripts/build.ps1` accepts `-Generator` for Visual Studio installations newer
+  than 2022.
+
+## Compatibility notes
+
+- The shared-memory version between `A3VRRuntime_v31.exe` and
+  `A3VRHybridCore_x64.dll` changed (14 -> 15). Always replace both binaries
+  together with the PBO.
+- `proxyResolveTracking` now reads the controller aim pose directly instead of
+  the native solver output, so the `grip_*` calibration keys in
+  `a3vr-motion.ini` no longer affect the VR proxy weapon (they still feed the
+  native motion servo).
+- The VR proxy requires Arma 3 newer than 2.12: its function already used
+  `createVehicleLocal`, which the 2.12 parser rejects.
 
 ## Validation recorded for this release
 
-- Clean x64 Release build and automated native tests.
-- Release archive, PBO contents, version metadata, neutral runtime template,
-  and SHA-256 checksum.
-- Static verification that no Meta, SteamVR, VDXR, Pimax, or PICO runtime path
-  is hard-coded into the installable package.
+- x64 Release build (Visual Studio 18 2026, CMake 4.5.2) and the automated
+  native tests, including a new check that the complete 12-element tracking
+  sample survives the extension output buffer.
+- Bracket/string balance check over every changed SQF file.
+- Arma 3 2.22 loaded the packaged PBO and compiled every function at startup
+  without script errors (headless launch, no headset).
 
 ## Important limitations
 
-- The automated tests validate native code and packaging; they do not prove
-  headset comfort or live behavior on every OpenXR runtime.
-- The captured-pose path specifically targets duplicate/dragged imagery during
-  head movement in VR proxy gameplay. Stop immediately if stereo causes eye
-  strain, divergence, nausea, or discomfort.
+- Automated tests validate native code and syntax; they do not prove headset
+  comfort, glove placement or reticle behaviour on a live OpenXR runtime.
+- Gloves are rigid bind-pose cutouts: open hand, no fingers closing, no arms.
+  Models without `lefthand*` / `righthand*` selections get no gloves (see the
+  `[A3VR][Hands]` RPT lines).
+- The reticle is a straight ray without bullet drop or zeroing.
+- Native motion keeps Arma's own view/weapon/reticle coupling.
 - A3VR remains an experimental bridge over Arma's rendered output, not a native
-  engine VR renderer. PiP must remain enabled.
+  engine VR renderer. PiP must remain enabled for stereo.
 - BattlEye, protected multiplayer, Authenticode signing, and PBO signatures are
   not supported in this release.
 
 See `README.md` and `docs/OPENXR_COMPATIBILITY.md` for installation,
-controller bindings, test scope, troubleshooting, and known limitations.
+controller bindings, tuning variables, test scope, troubleshooting, and known
+limitations.

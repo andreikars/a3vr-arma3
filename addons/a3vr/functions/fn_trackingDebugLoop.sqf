@@ -54,6 +54,16 @@ while {true} do {
             private _headOk = [4] call _isTracked;
             private _leftOk = [5] call _isTracked;
             private _rightOk = [6] call _isTracked;
+            // #11 carries the palm-centred grip poses used by the tracked hands.
+            private _grips = if (_sample isEqualType []) then {
+                _sample param [11, []]
+            } else {[]};
+            private _gripTracked = {
+                params ["_index"];
+                private _grip = _grips param [_index, []];
+                _grip isEqualType [] && {count _grip >= 2} &&
+                {(_grip # 0) > 0} && {(_grip # 1) > 0}
+            };
             private _controller = if (count _sample > 8) then {
                 _sample # 8
             } else {[0, 0, 0, 0, 0]};
@@ -68,6 +78,7 @@ while {true} do {
             private _text = format [
                 "<t size='1.10' color='#38DFFF'>A3VR TRACKING DIAGNOSTIC</t><br/>" +
                 "HMD: <t color='%1'>%2</t>   LEFT: <t color='%3'>%4</t>   RIGHT: <t color='%5'>%6</t><br/>" +
+                "GRIP: <t color='%13'>L %14</t>   <t color='%15'>R %16</t>   Hands: %17<br/>" +
                 "Move: %7 / %8   Turn: %9 / %10   Buttons: %11<br/>" +
                 "<t size='0.82' color='#B8C7D1'>%12</t>",
                 [_headOk] call _statusColor,
@@ -80,7 +91,13 @@ while {true} do {
                 if (count _controller > 1) then {_controller # 1} else {0},
                 if (count _controller > 3) then {_controller # 3} else {0},
                 if (count _controller > 4) then {_controller # 4} else {0},
-                _buttons, _settings
+                _buttons, _settings,
+                [([0] call _gripTracked)] call _statusColor,
+                ["LOST", "TRACKED"] select ([0] call _gripTracked),
+                [([1] call _gripTracked)] call _statusColor,
+                ["LOST", "TRACKED"] select ([1] call _gripTracked),
+                ["off", "on"] select (missionNamespace getVariable [
+                    "A3VRHybrid_settingTrackedHands", true])
             ];
             _panel ctrlSetStructuredText parseText _text;
         };

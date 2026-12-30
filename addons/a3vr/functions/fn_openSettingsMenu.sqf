@@ -26,7 +26,7 @@ private _panelX = safeZoneX + 0.21 * safeZoneW;
 private _panelY = safeZoneY + 0.055 * safeZoneH;
 private _w = 0.58 * safeZoneW;
 private _h = 0.89 * safeZoneH;
-private _rowH = 0.045 * safeZoneH;
+private _rowH = 0.036 * safeZoneH;
 
 private _shadow = _display ctrlCreate ["RscText", 7298];
 _shadow ctrlSetPosition [_panelX + 0.007 * safeZoneW, _panelY + 0.010 * safeZoneH, _w, _h];
@@ -72,24 +72,27 @@ private _rows = [
     ["Proxy HUD / mission markers", "hud", 7333, 7334],
     ["Weapon recoil", "recoil", 7329, 7330],
     ["Weapon control", "weapon", 7331, 7332],
+    ["Tracked hands", "hands", 7337, 7338],
+    ["Support hand", "supporthand", 7339, 7340],
+    ["Weapon reticle", "reticle", 7341, 7342],
     ["Motion aiming", "motion", 7335, 7336]
 ];
 {
     _x params ["_labelText", "_setting", "_labelId", "_buttonId"];
     private _rowY = _panelY + 0.132 * safeZoneH + _forEachIndex * _rowH;
     private _row = _display ctrlCreate ["RscText", 7400 + _forEachIndex];
-    _row ctrlSetPosition [_panelX + 0.025 * safeZoneW, _rowY, 0.53 * safeZoneW, 0.040 * safeZoneH];
+    _row ctrlSetPosition [_panelX + 0.025 * safeZoneW, _rowY, 0.53 * safeZoneW, 0.032 * safeZoneH];
     _row ctrlSetBackgroundColor (if ((_forEachIndex mod 2) isEqualTo 0) then {
         [0.030, 0.052, 0.068, 0.90]
     } else {[0.020, 0.038, 0.052, 0.90]});
     _row ctrlCommit 0;
     private _label = _display ctrlCreate ["RscText", _labelId];
-    _label ctrlSetPosition [_panelX + 0.040 * safeZoneW, _rowY, 0.275 * safeZoneW, 0.040 * safeZoneH];
+    _label ctrlSetPosition [_panelX + 0.040 * safeZoneW, _rowY + 0.001 * safeZoneH, 0.275 * safeZoneW, 0.030 * safeZoneH];
     _label ctrlSetText _labelText;
     _label ctrlSetTextColor [0.84, 0.90, 0.94, 1];
     _label ctrlCommit 0;
     private _button = _display ctrlCreate ["RscButton", _buttonId];
-    _button ctrlSetPosition [_panelX + 0.325 * safeZoneW, _rowY + 0.003 * safeZoneH, 0.215 * safeZoneW, 0.034 * safeZoneH];
+    _button ctrlSetPosition [_panelX + 0.325 * safeZoneW, _rowY + 0.002 * safeZoneH, 0.215 * safeZoneW, 0.028 * safeZoneH];
     _button ctrlSetTextColor [0.91, 0.99, 1, 1];
     _button ctrlSetBackgroundColor [0.035, 0.39, 0.49, 0.96];
     _button ctrlSetTooltip "Click with the physical mouse to change";
@@ -97,21 +100,22 @@ private _rows = [
     _button ctrlCommit 0;
 } forEach _rows;
 
-private _actionsY = _panelY + 0.645 * safeZoneH;
+// Fourteen rows end at panelY + 0.636; keep the actions and help below them.
+private _actionsY = _panelY + 0.652 * safeZoneH;
 private _recenter = _display ctrlCreate ["RscButton", 7321];
-_recenter ctrlSetPosition [_panelX + 0.025 * safeZoneW, _actionsY, 0.255 * safeZoneW, 0.052 * safeZoneH];
+_recenter ctrlSetPosition [_panelX + 0.025 * safeZoneW, _actionsY, 0.255 * safeZoneW, 0.046 * safeZoneH];
 _recenter ctrlSetText "RECENTER HMD + AIM";
 _recenter ctrlSetBackgroundColor [0.05, 0.55, 0.68, 1];
 _recenter buttonSetAction "'A3VRHybridCore' callExtension 'recenter'; A3VRHybrid_proxyCalibrated = false; systemChat 'A3VR recentered.'";
 _recenter ctrlCommit 0;
 private _close = _display ctrlCreate ["RscButton", 7322];
-_close ctrlSetPosition [_panelX + 0.300 * safeZoneW, _actionsY, 0.255 * safeZoneW, 0.052 * safeZoneH];
+_close ctrlSetPosition [_panelX + 0.300 * safeZoneW, _actionsY, 0.255 * safeZoneW, 0.046 * safeZoneH];
 _close ctrlSetText "RETURN TO GAME";
 _close ctrlSetBackgroundColor [0.10, 0.15, 0.19, 1];
 _close buttonSetAction "(uiNamespace getVariable ['A3VRHybrid_settingsDisplay', displayNull]) closeDisplay 2";
 _close ctrlCommit 0;
 private _help = _display ctrlCreate ["RscStructuredText", 7323];
-_help ctrlSetPosition [_panelX + 0.025 * safeZoneW, _panelY + 0.720 * safeZoneH, 0.53 * safeZoneW, 0.135 * safeZoneH];
+_help ctrlSetPosition [_panelX + 0.025 * safeZoneW, _panelY + 0.710 * safeZoneH, 0.53 * safeZoneW, 0.150 * safeZoneH];
 _help ctrlSetBackgroundColor [0.018, 0.031, 0.043, 0.96];
 _help ctrlSetStructuredText parseText (
     "<t color='#73DDF2' font='RobotoCondensedBold'>VR SHORTCUTS</t><br/>" +

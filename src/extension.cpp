@@ -87,6 +87,13 @@ std::string pose_as_sqf(const a3vr::TrackingSnapshot& pose) {
     append_vec(stream, a3vr::xr_to_arma_position(
         pose.weapon_target.muzzle_direction));
     stream << ']';
+    // #11: palm-centred grip poses [left, right], same shape as the hand poses.
+    // Each falls back to the aim pose when the runtime offers no grip pose.
+    stream << ",[";
+    append_pose(stream, pose.hand_grips[0]);
+    stream << ',';
+    append_pose(stream, pose.hand_grips[1]);
+    stream << ']';
     stream << ']';
     return stream.str();
 }

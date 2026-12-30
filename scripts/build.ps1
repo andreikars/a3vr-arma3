@@ -1,7 +1,9 @@
 param(
     [ValidateSet("Debug", "Release")]
     [string]$Configuration = "Release",
-    [string]$BuildDirectory = ""
+    [string]$BuildDirectory = "",
+    # CI uses VS 2022. Pass "Visual Studio 18 2026" on a VS 2026-only machine.
+    [string]$Generator = "Visual Studio 17 2022"
 )
 
 $ErrorActionPreference = "Stop"
@@ -73,7 +75,7 @@ $CMake = (Get-Command cmake -ErrorAction Stop).Source
 $CTest = (Get-Command ctest -ErrorAction Stop).Source
 Invoke-A3VRBuildTool -Executable $CMake -FailureLabel "CMake configure" `
     -Arguments @("-S", $ProjectRoot, "-B", $BuildDirectory,
-        "-G", "Visual Studio 17 2022", "-A", "x64")
+        "-G", $Generator, "-A", "x64")
 Invoke-A3VRBuildTool -Executable $CMake -FailureLabel "Build" `
     -Arguments @("--build", $BuildDirectory, "--config", $Configuration)
 Invoke-A3VRBuildTool -Executable $CTest -FailureLabel "Tests" `

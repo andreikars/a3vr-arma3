@@ -58,6 +58,35 @@ int main(const int argc, char** argv) {
     const std::string pose(output.data());
     assert(pose.starts_with('[') && pose.ends_with(']'));
     std::cout << "Pose sample: " << pose << '\n';
+    // The addon reads fixed indices, so the whole sample must survive the
+    // RVExtension output buffer: [sequence, time, sessionState, running, head,
+    // left, right, eyes, input, fingers, weapon, [gripLeft, gripRight]].
+    {
+        int depth = 0;
+        std::size_t top_level = 0;
+        bool scalar = false;
+        for (const char character : pose) {
+            switch (character) {
+            case '[':
+                if (depth == 1) ++top_level; // an array element starts here
+                ++depth;
+                break;
+            case ']':
+                --depth;
+                break;
+            case ',':
+                if (depth == 1 && scalar) ++top_level;
+                scalar = false;
+                break;
+            default:
+                if (depth == 1 && character != ' ') scalar = true;
+                break;
+            }
+        }
+        assert(depth == 0); // a truncated sample would leave brackets open
+        std::cout << "Pose top-level elements: " << top_level << '\n';
+        assert(top_level >= 12);
+    }
 
     output.fill('\0');
     RVExtension(output.data(), static_cast<unsigned int>(output.size()), "motion_mode");

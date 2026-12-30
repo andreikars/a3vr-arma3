@@ -21,20 +21,25 @@ visual proxies provide the VR layer.
 ## Next priorities
 
 - [x] Remove the packaged Meta runtime pin and add SteamVR/Vive, PICO, and
-  generic OpenXR controller bindings.
+      generic OpenXR controller bindings.
+- [x] Decouple head and hand aim in the VR proxy: rotation-invariant proxy
+      base, body follows the movement reference, reticle along the barrel.
+- [x] Tracked gloves from the OpenXR grip poses with support-hand foregrip
+      snap, cut from the avatar's own uniform model (1.1.0).
 - [ ] Complete the v17 live compatibility matrix across SteamVR, VDXR,
-  Pimax/PICO, and other OpenXR headset/controller routes.
+      Pimax/PICO, and other OpenXR headset/controller routes.
 - [ ] Add deterministic regression scenarios for campaign UI/context handoff.
 - [ ] Expand config-driven weapon fixtures for unusual P3D axes, ejection
-  points, belt selections, shotguns, and scripted fire modes.
+      points, belt selections, shotguns, and scripted fire modes.
 - [ ] Improve vehicle/seat/turret controller mappings without overriding native
-  mission controls.
+      mission controls.
 - [ ] Investigate a separately packaged physical-optics path that cannot create
-  duplicate cameras or weapons in the core mod.
-- [ ] Add optional OpenXR hand-joint support only after a redistributable,
-  correctly rigged hand asset and safe fallback exist.
+      duplicate cameras or weapons in the core mod.
+- [ ] Finger articulation and arm IK only after a redistributable, correctly
+      rigged hand asset and safe fallback exist; the 1.1.0 gloves are rigid
+      bind-pose cutouts.
 - [ ] Add Authenticode signing and Arma PBO key signing when release
-  infrastructure is available.
+      infrastructure is available.
 
 ## Non-negotiable constraints
 

@@ -39,6 +39,17 @@ missionNamespace setVariable [
 // skeleton pose into the simple objects used by the proxy. Migrate every
 // existing profile back to off so an older saved experiment cannot respawn it.
 missionNamespace setVariable ["A3VRHybrid_settingHandsRig", "off", false];
+// Rigid glove cutouts anchored to the OpenXR grip poses replace it.
+missionNamespace setVariable [
+    "A3VRHybrid_settingTrackedHands",
+    profileNamespace getVariable ["A3VR_settingTrackedHands", true], false];
+missionNamespace setVariable [
+    "A3VRHybrid_settingSupportHand",
+    profileNamespace getVariable ["A3VR_settingSupportHand", "foregrip"],
+    false];
+missionNamespace setVariable [
+    "A3VRHybrid_settingWeaponReticle",
+    profileNamespace getVariable ["A3VR_settingWeaponReticle", true], false];
 missionNamespace setVariable [
     "A3VRHybrid_settingProxyHud",
     profileNamespace getVariable ["A3VR_settingProxyHud", true], false];

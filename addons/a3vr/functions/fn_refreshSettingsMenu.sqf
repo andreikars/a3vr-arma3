@@ -26,6 +26,12 @@ private _proxyEnabled = missionNamespace getVariable [
     "A3VRHybrid_proxyEnabled", true];
 private _motion = missionNamespace getVariable [
     "A3VRHybrid_proxyMotionEnabled", true];
+private _hands = missionNamespace getVariable [
+    "A3VRHybrid_settingTrackedHands", true];
+private _supportHand = missionNamespace getVariable [
+    "A3VRHybrid_settingSupportHand", "foregrip"];
+private _reticle = missionNamespace getVariable [
+    "A3VRHybrid_settingWeaponReticle", true];
 
 (_display displayCtrl 7311) ctrlSetText (
     ["Right controller", "Left controller"] select (_aim isEqualTo "left"));
@@ -56,3 +62,9 @@ private _motion = missionNamespace getVariable [
     ["Native motion", "VR proxy"] select _proxyEnabled);
 (_display displayCtrl 7336) ctrlSetText (
     ["Frozen", "Live controller"] select _motion);
+(_display displayCtrl 7338) ctrlSetText (
+    ["Off", "On (grip pose)"] select _hands);
+(_display displayCtrl 7340) ctrlSetText (
+    ["Free hand", "Foregrip snap"] select (_supportHand isEqualTo "foregrip"));
+(_display displayCtrl 7342) ctrlSetText (
+    ["Off", "On (follows barrel)"] select _reticle);

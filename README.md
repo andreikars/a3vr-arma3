@@ -1,6 +1,6 @@
 # A3VR Hybrid
 
-**Current release: `1.0.2`**
+**Current release: `1.1.0`**
 
 A3VR Hybrid is an experimental OpenXR bridge for 64-bit Arma 3. It presents
 Arma's D3D11 output in a headset, publishes headset motion through Arma's
@@ -50,11 +50,28 @@ Interactive.
   Launcher. No DLC-specific start script is required.
 - Reversible stereo graphics/FOV profile with backups of changed Arma files.
 
+## Release 1.1 highlights
+
+- Head and hands are independent in the VR proxy: the barrel points where the
+  weapon controller points, the view follows the head, and the reticle is cast
+  along the barrel instead of the view.
+- The proxy camera, weapon and hands share a rotation-invariant base, so body
+  turns no longer drag the camera. The hidden body follows the configured
+  movement reference (head or smooth-turn yaw), never the weapon.
+- Tracked gloves: two rigid cutouts of the avatar's own uniform model follow
+  the OpenXR grip poses of both controllers. The support hand latches onto the
+  foregrip (or the underbarrel mount) when brought near it.
+- A barrel reticle drawn at the first solid hit of the muzzle ray, with a
+  constant angular size.
+- New settings: **Tracked hands**, **Support hand**, **Weapon reticle**.
+- OpenXR `grip/pose` bindings for Touch, Index, Vive, WMR, PICO and Vive
+  Cosmos/Focus 3 profiles; the aim pose is used where a profile has no grip.
+
 ## What is not included
 
 - A native engine VR renderer.
-- Independent physical hands, arm IK, optical hand tracking, or manual
-  magazine/bolt interactions.
+- Arm IK, segmented arms, optical hand tracking, finger articulation, or manual
+  magazine/bolt interactions. The tracked gloves are rigid bind-pose cutouts.
 - Core PiP/depth optics. Native ADS is the fallback for magnified scopes.
 - Guaranteed compatibility with every modded weapon, scripted campaign UI,
   vehicle, controller layout, or OpenXR runtime.
@@ -64,7 +81,10 @@ Interactive.
 ## Requirements
 
 - Windows 10 or 11, x64.
-- 64-bit Arma 3.
+- 64-bit Arma 3, newer than 2.12. The VR proxy uses `createVehicleLocal`,
+  which the 2.12.150301 parser rejects (the whole proxy function then fails to
+  compile); `selectionPosition` LOD names used by the gloves need 2.08 or
+  newer.
 - A working OpenXR headset/runtime.
 - Arma's FreeTrack controller enabled when it appears in the controller list.
 - BattlEye disabled.
@@ -77,7 +97,7 @@ experimental unless explicitly listed in a release test report.
 
 ## Install and start
 
-1. Download `A3VR-Hybrid-v1.0.2.zip` and its adjacent `.sha256` file from the
+1. Download `A3VR-Hybrid-v1.1.0.zip` and its adjacent `.sha256` file from the
    GitHub release.
 2. Verify the ZIP hash, then extract the complete `@A3VR_Hybrid` directory.
 3. Start the headset and activate the intended Windows OpenXR runtime.
@@ -109,6 +129,7 @@ prevent a simulated native key from matching the action shown in parentheses.
 | --- | --- |
 | Headset | FreeTrack head rotation and translation |
 | Right controller movement | Aim the equipped weapon |
+| Both controllers (grip pose) | Place the tracked gloves; the support hand snaps to the foregrip when brought within 10 cm |
 | Right trigger | Fire |
 | Right grip | Hold native ADS/optics when enabled in A3VR settings |
 | Right A | Reload (`R`) |
@@ -194,6 +215,9 @@ physical mouse so motion controls cannot steal focus from configuration.
 | Proxy HUD / mission markers | Off / On | On |
 | Weapon recoil | Off / Comfort / Normal | Normal |
 | Weapon control | Native motion / VR proxy | VR proxy |
+| Tracked hands | Off / On | On |
+| Support hand | Free hand / Foregrip snap | Foregrip snap |
+| Weapon reticle | Off / On | On |
 | Motion aiming | Frozen / Live controller | Live controller |
 
 Settings are saved in the Arma profile except the diagnostic overlay, which is
@@ -215,11 +239,56 @@ config-driven and best effort. When a weapon provides standard memory points or
 animation sources, effects follow the proxy weapon transform. Unusual P3D axes,
 custom scripts, or absent selections can still require weapon-specific support.
 
+### Head, hands and reticle
+
+The proxy derives everything from the tracking sample: the weapon from the
+aim pose of the configured controller, the view from the head pose, and each
+glove from the `grip/pose` of its controller (`pose` element 11). All three are
+re-based on one rotation-invariant point (the body's ground position at live
+eye height), so turning the body neither moves the camera nor the weapon.
+
+- **Reticle.** A ray starts where `FiredMan` spawns the round (12 cm beyond
+  the ballistic muzzle) and ends at the first `GEOM`/`FIRE` hit. The icon is
+  drawn at that point with a size proportional to its distance, so it keeps a
+  constant angular size. It is a straight ray: no bullet drop or zeroing.
+- **Weapon hand.** The glove follows the grip pose of the aiming controller and
+  is carried through recoil: its offset and orientation relative to the
+  unrecoiled weapon basis are re-expressed in the recoil basis.
+- **Support hand.** With *Foregrip snap* the glove latches onto the weapon when
+  the tracked palm comes within 10 cm of its anchor and lets go beyond 18 cm.
+  The anchor is the underbarrel mount when such an accessory is fitted,
+  otherwise 58 % of the barrel length from the rear end; pistols and short
+  weapons keep the support hand beside the grip. Snapped, the knuckles point
+  across the handguard toward the weapon's right and the thumb along the barrel.
+- **Glove model.** Two class-based simple objects of the avatar's uniform class
+  are created with the live textures; every selection except `lefthand*` /
+  `righthand*` is hidden. Palm centre, middle-finger base and thumb base define
+  the local basis that is mapped onto the grip frame (OpenXR grip: -Z along the
+  fingers, +Y out of the back of the hand, +X pinky side on the right hand and
+  mirrored on the left).
+
+Console tuning (metres / degrees, applied without a rebuild):
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `A3VRHybrid_handsRightOffset` | `[0,0,0]` | Weapon-hand offset in the weapon basis [right, forward, up] |
+| `A3VRHybrid_handsRightRotation` | `[0,0,0]` | Weapon-hand [pitch about right, yaw about up, roll about forward] |
+| `A3VRHybrid_handsLeftOffset` | `[0,0,0]` | Free support-hand offset in its own basis [thumb, fingers, back of hand] |
+| `A3VRHybrid_handsLeftRotation` | `[0,0,0]` | Free support-hand rotation |
+| `A3VRHybrid_handsForegripOffset` | `[0,0,-0.03]` | Snapped support-hand offset in the weapon basis |
+| `A3VRHybrid_handsForegripRotation` | `[0,0,0]` | Snapped support-hand rotation |
+| `A3VRHybrid_handsForegripFraction` | `0.58` | Anchor position along the barrel (from the rear) |
+| `A3VRHybrid_handsSnapDistance` / `A3VRHybrid_handsReleaseDistance` | `0.10` / `0.18` | Snap hysteresis |
+| `A3VRHybrid_handsRawModel` | `false` | Build gloves from the raw P3D instead of the class (no collision geometry, textures may differ) |
+| `A3VRHybrid_reticleAngularSize` | `0.03` | Reticle size as a fraction of the viewing distance |
+
 ### Native motion
 
 Native motion restores Arma's ordinary first-person body, weapon, animations,
 and firing. Head tracking and controller-to-mouse aiming remain available. Use
-it for vehicles, scripted sequences, unsupported weapons, or diagnosis.
+it for vehicles, scripted sequences, unsupported weapons, or diagnosis. Native
+motion keeps Arma's own coupling of view, weapon and reticle; the decoupled
+head/hand aim, gloves and barrel reticle exist only in the VR proxy.
 
 ## UI, map, inventory, Zeus, and DLC menus
 
@@ -252,8 +321,15 @@ Enhanced, or another addon.
   cursor visible, delay proxy activation, or restore gameplay framing late.
 - Magnified PiP/depth optics are not implemented in the core release. Use native
   ADS for scopes; physical iron sights can be used without ADS.
-- There are no independent hands/arms or manual VR reloads. Reload uses Arma's
-  native inventory timing and available model animations.
+- The gloves are rigid cutouts in the model's open bind pose: fingers do not
+  close around the grip and there are no arms. Soldiers whose model lacks
+  `lefthand*` / `righthand*` selections get no gloves; the RPT line
+  `[A3VR][Hands]` lists the selections found for each hand.
+- The reticle is a straight ray without ballistics, zeroing, or magnification.
+- The first session may need glove offsets or the foregrip distance adjusted
+  from the console (see the tuning table above) for a particular weapon model.
+- Reload uses Arma's native inventory timing and available model animations;
+  there are no manual VR reloads.
 - Generic weapon support cannot guarantee correct geometry for every addon.
   Nonstandard model axes, memory points, magazines, belt selections, muzzle
   definitions, scripted firing, or shell effects can be missing or misaligned.
@@ -340,6 +416,9 @@ Requirements: Visual Studio 2022 C++ Build Tools and CMake 3.24 or newer.
 ```powershell
 .\scripts\build.ps1 -Configuration Release
 ```
+
+On a machine with only a newer Visual Studio, pass its generator, for example
+`-Generator "Visual Studio 18 2026"` (needs CMake 4.2 or newer).
 
 This builds `A3VRHybridCore_x64.dll`, `A3VRRuntime_v31.exe`, the OpenXR probe,
 and the automated math/extension tests. Local PBO packaging uses Arma 3 Tools:

@@ -36,6 +36,11 @@ if (!isNil "A3VRHybrid_proxyMarkerDrawEH" && {
     A3VRHybrid_proxyMarkerDrawEH >= 0}) then {
     removeMissionEventHandler ["Draw3D", A3VRHybrid_proxyMarkerDrawEH];
 };
+if (!isNil "A3VRHybrid_proxyReticleDrawEH" && {
+    A3VRHybrid_proxyReticleDrawEH isEqualType 0} && {
+    A3VRHybrid_proxyReticleDrawEH >= 0}) then {
+    removeMissionEventHandler ["Draw3D", A3VRHybrid_proxyReticleDrawEH];
+};
 // A debug-console restart can replace the namespace before normal cleanup.
 // Restore the authoritative unit's original automatic-reload setting first.
 if (!isNil "A3VRHybrid_proxyOwner" && {
@@ -126,6 +131,34 @@ A3VRHybrid_proxyRecoilBackVelocity = 0;
 A3VRHybrid_proxyHandsSelectionLog = "";
 A3VRHybrid_proxyHandVisuals = [];
 A3VRHybrid_proxyHandSignature = "";
+// Support hand latched onto the foregrip, and the latest barrel-ray hit point
+// (ASL) consumed by the Draw3D reticle.
+A3VRHybrid_proxyHandSnapped = false;
+A3VRHybrid_proxyReticlePoint = [];
+A3VRHybrid_proxyReticleClear = false;
+// Console-tunable hand placement. All offsets are metres, rotations degrees
+// [pitch, yaw, roll]. They survive a debug-console restart of this loop.
+A3VRHybrid_handsRightOffset = missionNamespace getVariable [
+    "A3VRHybrid_handsRightOffset", [0, 0, 0]];
+A3VRHybrid_handsRightRotation = missionNamespace getVariable [
+    "A3VRHybrid_handsRightRotation", [0, 0, 0]];
+A3VRHybrid_handsLeftOffset = missionNamespace getVariable [
+    "A3VRHybrid_handsLeftOffset", [0, 0, 0]];
+A3VRHybrid_handsLeftRotation = missionNamespace getVariable [
+    "A3VRHybrid_handsLeftRotation", [0, 0, 0]];
+A3VRHybrid_handsForegripOffset = missionNamespace getVariable [
+    "A3VRHybrid_handsForegripOffset", [0, 0, 0]];
+A3VRHybrid_handsForegripRotation = missionNamespace getVariable [
+    "A3VRHybrid_handsForegripRotation", [0, 0, 0]];
+A3VRHybrid_handsForegripFraction = missionNamespace getVariable [
+    "A3VRHybrid_handsForegripFraction", 0.58];
+A3VRHybrid_handsSnapDistance = missionNamespace getVariable [
+    "A3VRHybrid_handsSnapDistance", 0.10];
+A3VRHybrid_handsReleaseDistance = missionNamespace getVariable [
+    "A3VRHybrid_handsReleaseDistance", 0.18];
+// Angular size (fraction of the viewing distance) of the barrel reticle.
+A3VRHybrid_reticleAngularSize = missionNamespace getVariable [
+    "A3VRHybrid_reticleAngularSize", 0.022];
 A3VRHybrid_proxyNextCombatVisibility = 0;
 A3VRHybrid_proxyAITarget = objNull;
 A3VRHybrid_proxyAITargetGroup = grpNull;
@@ -180,6 +213,45 @@ A3VRHybrid_fnc_proxyTransformVector = {
     (_right vectorMultiply (_vector # 0)) vectorAdd
     (_forward vectorMultiply (_vector # 1)) vectorAdd
     (_up vectorMultiply (_vector # 2))
+};
+
+/*
+    Rotation-invariant base for the camera, the weapon and the hands. The body's
+    ground position does not orbit the model origin when setDir turns the hidden
+    soldier, while the live eye height still follows stance, prone and terrain.
+    Basing the proxy on eyePos made every body turn drag the camera and the
+    weapon with it.
+*/
+A3VRHybrid_fnc_proxyCameraBase = {
+    if (isNull player) exitWith {[0, 0, 0]};
+    private _position = getPosWorld player;
+    [_position # 0, _position # 1, (eyePos player) # 2]
+};
+
+/*
+    Room-space tracking pose -> proxy world. The pose is expressed relative to
+    the calibrated head reference and re-based on the camera base, so body
+    turns never move the camera, the weapon or the hands. Shared by the weapon
+    target and both grip poses. Returns [position, forward, up] or [] when the
+    pose is not valid this frame.
+*/
+A3VRHybrid_fnc_proxyPoseToWorld = {
+    params ["_pose", ["_base", []]];
+    if (!(_pose isEqualType []) || {count _pose < 5} || {(_pose # 0) < 1} ||
+        {(_pose # 1) < 1} || {!A3VRHybrid_proxyCalibrated}) exitWith {[]};
+    if (count _base < 3) then {_base = call A3VRHybrid_fnc_proxyCameraBase;};
+    private _localPosition = [(_pose # 2) vectorDiff
+        A3VRHybrid_proxyReferenceHeadPosition] call
+        A3VRHybrid_fnc_proxyToReference;
+    private _localForward = [_pose # 3] call A3VRHybrid_fnc_proxyToReference;
+    private _localUp = [_pose # 4] call A3VRHybrid_fnc_proxyToReference;
+    private _forward = vectorNormalized
+        ([_localForward] call A3VRHybrid_fnc_proxyToWorld);
+    private _up = vectorNormalized ([_localUp] call A3VRHybrid_fnc_proxyToWorld);
+    private _right = vectorNormalized (_forward vectorCrossProduct _up);
+    _up = vectorNormalized (_right vectorCrossProduct _forward);
+    [_base vectorAdd ([_localPosition] call A3VRHybrid_fnc_proxyToWorld),
+     _forward, _up]
 };
 
 A3VRHybrid_fnc_proxySetState = {
@@ -2525,18 +2597,14 @@ A3VRHybrid_fnc_proxyDeleteRig = {
 };
 
 /*
-    hideSelection only masks named selections on simple objects; it cannot crop
-    the authoritative Man/createAgent. The optional clone mode therefore makes
-    two local class-based simple objects from the avatar's current uniform class,
-    copies the live textures/materials, hides every known selection and reveals
-    only the left/right arm chains. Each rigid cutout is then anchored by its
-    hand basis directly to the controller weapon. This deliberately never
-    changes player collision, damage, inventory or AI visibility.
-
-    Arma does not expose a supported way to copy the live Man skeletal pose into
-    a simple object. The appearance/loadout is refreshed in real time, while the
-    cropped arm itself is a rigid visual experiment and stays disabled by
-    default.
+    Tracked hands. Two class-based simple objects are cut from the avatar's
+    current uniform class: every selection is hidden except the left/right
+    hand chains (fingers included by prefix), the live textures/materials are
+    copied, and each rigid glove is anchored by its palm basis to the OpenXR
+    grip pose of the matching controller. Arma cannot drive individual bones,
+    so the glove keeps its open bind pose. The weapon hand rides with the
+    weapon through recoil; the support hand latches onto the foregrip.
+    Nothing here touches player collision, damage, inventory or AI visibility.
 */
 A3VRHybrid_fnc_proxyDeleteHands = {
     {
@@ -2545,127 +2613,175 @@ A3VRHybrid_fnc_proxyDeleteHands = {
     } forEach A3VRHybrid_proxyHandVisuals;
     A3VRHybrid_proxyHandVisuals = [];
     A3VRHybrid_proxyHandSignature = "";
+    A3VRHybrid_proxyHandSnapped = false;
 };
 
-A3VRHybrid_fnc_proxyHandBasis = {
-    params ["_hand", "_index", "_thumb"];
-    private _forward = _index vectorDiff _hand;
-    if (vectorMagnitude _forward < 0.002) then {
-        _forward = [0, 1, 0];
-    } else {_forward = vectorNormalized _forward;};
-    private _side = _thumb vectorDiff _hand;
-    _side = _side vectorDiff
-        (_forward vectorMultiply (_side vectorDotProduct _forward));
-    if (vectorMagnitude _side < 0.002) then {
-        _side = [1, 0, 0];
-    } else {_side = vectorNormalized _side;};
-    private _up = vectorNormalized (_side vectorCrossProduct _forward);
-    [_forward, _up]
+/* AveragePoint of a named selection in the first geometry LOD; [] when the
+   model does not expose that selection. */
+A3VRHybrid_fnc_proxyHandsSelectionPoint = {
+    params ["_object", "_name"];
+    private _point = _object selectionPosition [
+        _name, "Geometry", "AveragePoint"];
+    if (!(_point isEqualType []) || {count _point < 3} ||
+        {vectorMagnitude _point < 0.0005}) exitWith {[]};
+    +_point
 };
 
-A3VRHybrid_fnc_proxyCreateHands = {
-    params ["_rig"];
-    if (isNull _rig) exitWith {};
-    private _enabled = (missionNamespace getVariable [
-        "A3VRHybrid_settingHandsRig", "off"]) isEqualTo "clone";
-    if (!_enabled) exitWith {call A3VRHybrid_fnc_proxyDeleteHands;};
+/*
+    Model-space basis of one glove: palm centre, knuckle direction (palm ->
+    middle finger base) and thumb direction define local X (thumb), Y
+    (fingers) and Z (thumb x fingers). The same construction on both hands
+    keeps the mirrored left glove consistent with the mirrored left grip
+    frame (OpenXR grip: -Z runs along the fingers, +Y leaves the back of the
+    hand, +X is the pinky side on the right hand and the thumb side on the
+    left). proxyUpdateHands mirrors the pose up vector accordingly.
+*/
+A3VRHybrid_fnc_proxyHandsBasis = {
+    params ["_object", "_side"];
+    private _palm = [_object, _side + "hand"] call
+        A3VRHybrid_fnc_proxyHandsSelectionPoint;
+    if (count _palm isEqualTo 0) exitWith {[]};
+    private _fingers = [];
+    {
+        _fingers = [_object, _x] call A3VRHybrid_fnc_proxyHandsSelectionPoint;
+        if (count _fingers > 0) exitWith {};
+    } forEach [_side + "handmiddle1", _side + "handindex1",
+        _side + "handring1", _side + "handpinky1"];
+    if (count _fingers isEqualTo 0) exitWith {[]};
+    private _fingersDirection = vectorNormalized (_fingers vectorDiff _palm);
+    private _thumbDirection = [];
+    {
+        private _thumb = [_object, _x] call
+            A3VRHybrid_fnc_proxyHandsSelectionPoint;
+        if (count _thumb > 0) exitWith {
+            _thumbDirection = _thumb vectorDiff _palm;
+        };
+    } forEach [_side + "handthumb1", _side + "handthumb2",
+        _side + "handthumb3"];
+    if (count _thumbDirection isEqualTo 0) then {
+        // No thumb selection: the index side of the hand is the thumb side.
+        private _index = [_object, _side + "handindex1"] call
+            A3VRHybrid_fnc_proxyHandsSelectionPoint;
+        private _pinky = [_object, _side + "handpinky1"] call
+            A3VRHybrid_fnc_proxyHandsSelectionPoint;
+        if (count _index > 0 && {count _pinky > 0}) then {
+            _thumbDirection = _index vectorDiff _pinky;
+        };
+    };
+    if (count _thumbDirection isEqualTo 0) exitWith {[]};
+    _thumbDirection = _thumbDirection vectorDiff
+        (_fingersDirection vectorMultiply
+            (_thumbDirection vectorDotProduct _fingersDirection));
+    if (vectorMagnitude _thumbDirection < 0.002) exitWith {[]};
+    private _up = vectorNormalized
+        ((vectorNormalized _thumbDirection) vectorCrossProduct
+            _fingersDirection);
+    [_palm, _fingersDirection, _up]
+};
 
-    private _modelInfo = getModelInfo _rig;
-    private _model = _modelInfo param [1, ""];
-    private _uniform = uniform _rig;
-    private _avatarClass = getText (
-        configFile >> "CfgWeapons" >> _uniform >> "ItemInfo" >>
-        "uniformClass");
+/*
+    (Re)create both glove cutouts when the avatar appearance changes. The
+    hidden firing rig is the texture source: it is the same class and uniform
+    as the player. This check is synchronous; the construction itself runs in
+    A3VRHybrid_fnc_proxyHandsBuild on the scheduler, so an engine error in the
+    selection queries can never abort the EachFrame handler that also owns
+    firing. The signature is recorded up front so a model without hand
+    selections is logged once instead of retried every frame.
+*/
+A3VRHybrid_fnc_proxyHandsEnsure = {
+    if (!(missionNamespace getVariable [
+        "A3VRHybrid_settingTrackedHands", true])) exitWith {
+        call A3VRHybrid_fnc_proxyDeleteHands;
+    };
+    private _source = A3VRHybrid_proxyRig;
+    if (isNull _source) then {_source = player;};
+    if (isNull _source) exitWith {};
+    private _modelInfo = getModelInfo _source;
+    private _model = _modelInfo param [0, ""];
+    private _uniform = uniform _source;
+    private _avatarClass = getText (configFile >> "CfgWeapons" >>
+        _uniform >> "ItemInfo" >> "uniformClass");
     if (_avatarClass isEqualTo "" ||
         {!isClass (configFile >> "CfgVehicles" >> _avatarClass)}) then {
-        _avatarClass = typeOf _rig;
+        _avatarClass = typeOf _source;
     };
-    private _textures = getObjectTextures _rig;
-    private _materials = getObjectMaterials _rig;
-    private _signature = str [
-        typeOf _rig, _avatarClass, _uniform, _model, _textures, _materials];
-    if (_signature isEqualTo A3VRHybrid_proxyHandSignature &&
-        {count A3VRHybrid_proxyHandVisuals isEqualTo 2}) exitWith {};
-    call A3VRHybrid_fnc_proxyDeleteHands;
-    if (_model isEqualTo "" || {_avatarClass isEqualTo ""}) exitWith {
-        diag_log "[A3VR] Avatar arm cutout: rig model/class unavailable";
-    };
-
-    {
-        _x params ["_sideName", "_hand", "_index", "_thumb",
-            "_selectionTokens", "_forwardOffset", "_rightOffset",
-            "_upOffset"];
-        // Class-based simple objects retain type information and accept the
-        // live avatar textures. Raw P3D super-simple objects discard that
-        // retexturing on many Man models.
-        private _object = createSimpleObject [
-            _avatarClass, getPosASL _rig, true];
-        if (!isNull _object) then {
-            {
-                _object setObjectTexture [_forEachIndex, _x];
-            } forEach _textures;
-            {
-                _object setObjectMaterial [_forEachIndex, _x];
-            } forEach _materials;
-
-            private _names = [];
-            {
-                {
-                    _names pushBackUnique _x;
-                } forEach (_object selectionNames _x);
-            } forEach [0, 1, 2, 3, 4, 5, 6];
-            {
-                _object hideSelection [_x, true];
-            } forEach _names;
-            private _kept = _names select {
-                private _selectionName = toLower _x;
-                (_selectionTokens findIf {
-                    (_selectionName find _x) >= 0
-                }) >= 0
-            };
-            // ArmaMan variants commonly gate limb vertices behind these render
-            // sections in addition to named skeleton selections.
-            {
-                private _support = _x;
-                private _match = _names findIf {
-                    (toLower _x) isEqualTo _support
-                };
-                if (_match >= 0) then {
-                    _kept pushBackUnique (_names # _match);
-                };
-            } forEach ["hl", "injury_hands"];
-            {
-                _object hideSelection [_x, false];
-            } forEach _kept;
-
-            private _handPosition = selectionPosition [_object, _hand, 0];
-            private _basis = [
-                _handPosition,
-                selectionPosition [_object, _index, 0],
-                selectionPosition [_object, _thumb, 0]
-            ] call A3VRHybrid_fnc_proxyHandBasis;
-            A3VRHybrid_proxyHandVisuals pushBack [
-                _object, _sideName, _hand, _index, _thumb, _handPosition,
-                _basis # 0, _basis # 1, _kept,
-                _forwardOffset, _rightOffset, _upOffset
-            ];
-        };
-    } forEach [
-        ["left", "lefthand", "lefthandindex1", "lefthandthumb1",
-            ["leftshoulder", "leftarm", "leftforearm", "lefthand",
-             "lshoulder", "l_arm", "l_forearm", "l_hand"],
-            0.30, -0.025, -0.055],
-        ["right", "righthand", "righthandindex1", "righthandthumb1",
-            ["rightshoulder", "rightarm", "rightforearm", "righthand",
-             "rshoulder", "r_arm", "r_forearm", "r_hand"],
-            -0.015, 0.015, -0.025]
-    ];
+    private _textures = getObjectTextures _source;
+    private _materials = getObjectMaterials _source;
+    // Console fallback (A3VRHybrid_handsRawModel = true): a raw-P3D super
+    // simple object carries no collision geometry, but discards the avatar
+    // textures on many Man models.
+    private _createClass = if ((missionNamespace getVariable [
+        "A3VRHybrid_handsRawModel", false]) && {_model isNotEqualTo ""}) then {
+        _model
+    } else {_avatarClass};
+    private _signature = str [typeOf _source, _createClass, _uniform, _model,
+        _textures, _materials];
+    if (_signature isEqualTo A3VRHybrid_proxyHandSignature) exitWith {};
     A3VRHybrid_proxyHandSignature = _signature;
-    diag_log format [
-        "[A3VR] Avatar arm cutout class=%1 uniform=%2 model=%3 count=%4 selections=%5",
-        _avatarClass, _uniform, _model, count A3VRHybrid_proxyHandVisuals,
-        A3VRHybrid_proxyHandVisuals apply {_x param [8, []]}
-    ];
+    if (_createClass isEqualTo "") exitWith {
+        call A3VRHybrid_fnc_proxyDeleteHands;
+        diag_log "[A3VR][Hands] avatar class unavailable";
+    };
+    [_signature, _source, _createClass, _uniform, _model, _textures,
+        _materials] spawn A3VRHybrid_fnc_proxyHandsBuild;
+};
+
+/* Scheduled companion of proxyHandsEnsure. Only the newest queued build runs;
+    it replaces the previous gloves after the new objects exist. Objects stay
+    hidden until their first valid placement. */
+A3VRHybrid_fnc_proxyHandsBuild = {
+    params ["_signature", "_source", "_createClass", "_uniform", "_model",
+        "_textures", "_materials"];
+    if (_signature isNotEqualTo A3VRHybrid_proxyHandSignature ||
+        {isNull _source}) exitWith {};
+    call A3VRHybrid_fnc_proxyDeleteHands;
+    A3VRHybrid_proxyHandSignature = _signature;
+    {
+        _x params ["_side"];
+        private _object = createSimpleObject [
+            _createClass, getPosASL _source, true];
+        if (isNull _object) exitWith {
+            diag_log format ["[A3VR][Hands] cannot create %1 glove from %2",
+                _side, _createClass];
+        };
+        // Class-based simple objects keep the hidden selections of the model,
+        // so the live avatar textures/materials apply by index.
+        {
+            _object setObjectTexture [_forEachIndex, _x];
+        } forEach _textures;
+        {
+            _object setObjectMaterial [_forEachIndex, _x];
+        } forEach _materials;
+        private _names = [];
+        {
+            {
+                _names pushBackUnique _x;
+            } forEach (_object selectionNames _x);
+        } forEach [0, 1, 2, 3, 4, 5, 6];
+        private _prefix = _side + "hand";
+        private _kept = _names select {
+            ((toLower _x) find _prefix) isEqualTo 0
+        };
+        {
+            _object hideSelection [_x, true];
+        } forEach _names;
+        {
+            _object hideSelection [_x, false];
+        } forEach _kept;
+        private _basis = [_object, _side] call A3VRHybrid_fnc_proxyHandsBasis;
+        _object hideObject true;
+        _object disableCollisionWith _source;
+        if (!isNull player) then {_object disableCollisionWith player;};
+        A3VRHybrid_proxyHandVisuals pushBack [
+            _object, _side, _basis, _kept];
+        diag_log format [
+            "[A3VR][Hands] %1 glove source=%2 selections=%3 kept=%4 palm=%5 fingers=%6 up=%7",
+            _side, _createClass, count _names, _kept,
+            _basis param [0, []], _basis param [1, []], _basis param [2, []]
+        ];
+    } forEach [["left"], ["right"]];
+    diag_log format ["[A3VR][Hands] ready source=%1 uniform=%2 model=%3 count=%4",
+        _createClass, _uniform, _model, count A3VRHybrid_proxyHandVisuals];
 };
 
 A3VRHybrid_fnc_proxyConfigureHandsRig = {
@@ -2673,47 +2789,305 @@ A3VRHybrid_fnc_proxyConfigureHandsRig = {
     if (isNull _rig) exitWith {};
     // A normal Man object cannot be selection-masked with hideSelection.
     _rig hideObject true;
-    [_rig] call A3VRHybrid_fnc_proxyCreateHands;
+    call A3VRHybrid_fnc_proxyHandsEnsure;
 };
 
+/* Rodrigues rotation of a vector about an axis, degrees. */
+A3VRHybrid_fnc_proxyHandsRotateVector = {
+    params ["_vector", "_axis", "_degrees"];
+    if (abs _degrees < 0.01) exitWith {+_vector};
+    private _unit = vectorNormalized _axis;
+    private _cos = cos _degrees;
+    (_vector vectorMultiply _cos) vectorAdd
+    ((_unit vectorCrossProduct _vector) vectorMultiply (sin _degrees))
+    vectorAdd (_unit vectorMultiply
+        ((_unit vectorDotProduct _vector) * (1 - _cos)))
+};
+
+/* Apply a console tuning [pitch, yaw, roll] (degrees) to a glove's knuckle
+   and up vectors; the up vector is re-orthogonalised afterwards. */
+A3VRHybrid_fnc_proxyHandsTune = {
+    params ["_fingers", "_up", "_rotation", "_pitchAxis", "_yawAxis",
+        "_rollAxis"];
+    if (!(_rotation isEqualType [])) then {_rotation = [0, 0, 0];};
+    _rotation = +_rotation;
+    while {count _rotation < 3} do {_rotation pushBack 0;};
+    _rotation params [["_pitch", 0], ["_yaw", 0], ["_roll", 0]];
+    {
+        _x params ["_axis", "_angle"];
+        _fingers = [_fingers, _axis, _angle] call
+            A3VRHybrid_fnc_proxyHandsRotateVector;
+        _up = [_up, _axis, _angle] call A3VRHybrid_fnc_proxyHandsRotateVector;
+    } forEach [[_pitchAxis, _pitch], [_yawAxis, _yaw], [_rollAxis, _roll]];
+    _fingers = vectorNormalized _fingers;
+    _up = vectorNormalized (_up vectorDiff
+        (_fingers vectorMultiply (_up vectorDotProduct _fingers)));
+    [_fingers, _up]
+};
+
+/*
+    Support-hand anchor on the visible weapon: the underbarrel mount when an
+    accessory is fitted, otherwise a fraction of the barrel length measured
+    from the rear end; short weapons and pistols keep the support hand beside
+    the grip. Returns [kind, point]: kind "visual" (holder model space),
+    "model" (weapon P3D space) or "grip", or [] when nothing fits.
+*/
+A3VRHybrid_fnc_proxyForegripAnchor = {
+    private _underbarrel = A3VRHybrid_proxyAttachments findIf {
+        (_x param [7, ""]) isEqualTo "underbarrel"
+    };
+    if (_underbarrel >= 0 && {!isNull A3VRHybrid_proxyVisual}) exitWith {
+        ["visual", (A3VRHybrid_proxyAttachments # _underbarrel) # 1]
+    };
+    private _source = if (!isNull A3VRHybrid_proxyGeometry) then {
+        A3VRHybrid_proxyGeometry
+    } else {A3VRHybrid_proxyVisual};
+    if (isNull _source) exitWith {[]};
+    private _bounds = boundingBoxReal _source;
+    if (count _bounds < 2) exitWith {[]};
+    private _modelForward = vectorNormalized A3VRHybrid_proxyModelForward;
+    private _minimum = 1e9;
+    private _maximum = -1e9;
+    {
+        private _cornerX = _x;
+        {
+            private _cornerY = _x;
+            {
+                private _along = ([_cornerX, _cornerY, _x]) vectorDotProduct
+                    _modelForward;
+                _minimum = _minimum min _along;
+                _maximum = _maximum max _along;
+            } forEach [(_bounds # 0) # 2, (_bounds # 1) # 2];
+        } forEach [(_bounds # 0) # 1, (_bounds # 1) # 1];
+    } forEach [(_bounds # 0) # 0, (_bounds # 1) # 0];
+    private _current = currentWeapon player;
+    private _handgun = _current isNotEqualTo "" &&
+        {_current isEqualTo (handgunWeapon player)};
+    if ((_maximum - _minimum) < 0.42 || {_handgun}) exitWith {["grip"]};
+    private _fraction = (missionNamespace getVariable [
+        "A3VRHybrid_handsForegripFraction", 0.58]) max 0.1 min 0.95;
+    ["model", _modelForward vectorMultiply
+        (_minimum + ((_maximum - _minimum) * _fraction))]
+};
+
+/*
+    World position of the support-hand anchor for the current weapon pose.
+    Weapon P3D points travel through the live muzzle basis, exactly like the
+    cartridge memory points; the grip variant cups the weapon hand.
+*/
+A3VRHybrid_fnc_proxyForegripPosition = {
+    params ["_anchor", "_weaponForward", "_weaponUp", "_weaponRight",
+        "_weaponHandPosition"];
+    _anchor params ["_kind", "_value"];
+    private _offset = missionNamespace getVariable [
+        "A3VRHybrid_handsForegripOffset", [0, 0, -0.03]];
+    if (!(_offset isEqualType []) || {count _offset < 3}) then {
+        _offset = [0, 0, -0.03];
+    };
+    private _point = [];
+    switch (_kind) do {
+        case "grip": {
+            _point = _weaponHandPosition
+                vectorAdd (_weaponRight vectorMultiply -0.045)
+                vectorAdd (_weaponUp vectorMultiply -0.012)
+                vectorAdd (_weaponForward vectorMultiply 0.005);
+        };
+        case "visual": {
+            _point = A3VRHybrid_proxyVisual modelToWorldVisualWorld _value;
+        };
+        default {
+            private _modelForward = vectorNormalized
+                A3VRHybrid_proxyModelForward;
+            private _modelUp = vectorNormalized A3VRHybrid_proxyModelUp;
+            private _modelRight = vectorNormalized
+                (_modelForward vectorCrossProduct _modelUp);
+            private _relative = _value vectorDiff A3VRHybrid_proxyModelMuzzle;
+            private _components = [
+                _relative vectorDotProduct _modelRight,
+                _relative vectorDotProduct _modelForward,
+                _relative vectorDotProduct _modelUp];
+            _point = A3VRHybrid_proxyBaseMuzzlePosition vectorAdd
+                ([_weaponRight, _weaponForward, _weaponUp, _components] call
+                    A3VRHybrid_fnc_proxyTransformVector);
+        };
+    };
+    if (!(_point isEqualType []) || {count _point < 3} ||
+        {vectorMagnitude _point < 0.001}) exitWith {[]};
+    _point vectorAdd ([_weaponRight, _weaponForward, _weaponUp, _offset] call
+        A3VRHybrid_fnc_proxyTransformVector)
+};
+
+/*
+    [_sample, _preRecoil, _recoil] -> place both gloves. The weapon hand is the
+    grip pose of the configured aiming controller, carried through recoil by
+    expressing its offset and orientation in the unrecoiled weapon basis and
+    re-expressing them in the recoil basis. The support hand follows its own
+    controller and, with Foregrip snap enabled, latches onto the weapon when
+    brought near its anchor (0.10 m in, 0.18 m out).
+*/
 A3VRHybrid_fnc_proxyUpdateHands = {
-    params ["_weaponOrigin", "_weaponForward", "_weaponUp"];
-    private _rig = A3VRHybrid_proxyRig;
-    if (isNull _rig) exitWith {};
-    if ((missionNamespace getVariable [
-        "A3VRHybrid_settingHandsRig", "off"]) isNotEqualTo "clone") exitWith {
+    params ["_sample", "_preRecoil", "_recoil"];
+    if (!(missionNamespace getVariable [
+        "A3VRHybrid_settingTrackedHands", true])) exitWith {
         call A3VRHybrid_fnc_proxyDeleteHands;
     };
-    [_rig] call A3VRHybrid_fnc_proxyCreateHands;
+    call A3VRHybrid_fnc_proxyHandsEnsure;
+    if (count A3VRHybrid_proxyHandVisuals isEqualTo 0) exitWith {};
+
+    _preRecoil params ["_preOrigin", "_preForward", "_preUp"];
+    _recoil params ["_weaponOrigin", "_weaponForward", "_weaponUp"];
+    private _preRight = vectorNormalized
+        (_preForward vectorCrossProduct _preUp);
+    _preUp = vectorNormalized (_preRight vectorCrossProduct _preForward);
     private _weaponRight = vectorNormalized
         (_weaponForward vectorCrossProduct _weaponUp);
     _weaponUp = vectorNormalized
         (_weaponRight vectorCrossProduct _weaponForward);
+
+    private _grips = _sample param [11, []];
+    if (!(_grips isEqualType [])) then {_grips = [];};
+    private _weaponHandIndex = if ((missionNamespace getVariable [
+        "A3VRHybrid_settingAimSource", "right"]) isEqualTo "left") then {
+        0
+    } else {1};
+    private _supportHandIndex = 1 - _weaponHandIndex;
+    private _supportSnaps = (missionNamespace getVariable [
+        "A3VRHybrid_settingSupportHand", "foregrip"]) isEqualTo "foregrip";
+    private _weaponHandPosition = +_weaponOrigin;
+
     {
-        _x params ["_object", "_sideName", "_hand", "_index", "_thumb",
-            "_localHand", "_localForward", "_localUp", "_kept",
-            "_forwardOffset", "_rightOffset", "_upOffset"];
-        if (!isNull _object) then {
-            private _targetHand = _weaponOrigin
-                vectorAdd (_weaponForward vectorMultiply _forwardOffset)
-                vectorAdd (_weaponRight vectorMultiply _rightOffset)
-                vectorAdd (_weaponUp vectorMultiply _upOffset);
-            [_object,
-                [_localHand, _localForward, _localUp, _localHand, _hand],
-                _targetHand, _weaponForward, _weaponUp
-            ] call A3VRHybrid_fnc_proxyPlaceObject;
+        _x params ["_object", "_side", "_basis"];
+        private _index = _forEachIndex;
+        if (_index isNotEqualTo _weaponHandIndex || {count _basis < 3}) exitWith {};
+        private _grip = if (count _grips > _index) then {_grips # _index} else {[]};
+        private _pose = [_grip] call A3VRHybrid_fnc_proxyPoseToWorld;
+        if (count _pose isEqualTo 0) exitWith {_object hideObject true;};
+        _pose params ["_palm", "_fingers", "_gripUp"];
+        // Position relative to the controller weapon, in the weapon basis.
+        private _rightOffset = missionNamespace getVariable [
+            "A3VRHybrid_handsRightOffset", [0, 0, 0]];
+        if (!(_rightOffset isEqualType []) || {count _rightOffset < 3}) then {
+            _rightOffset = [0, 0, 0];
         };
+        private _relative = _palm vectorDiff _preOrigin;
+        private _offset = [
+            (_relative vectorDotProduct _preRight) + (_rightOffset # 0),
+            (_relative vectorDotProduct _preForward) + (_rightOffset # 1),
+            (_relative vectorDotProduct _preUp) + (_rightOffset # 2)];
+        _weaponHandPosition = _weaponOrigin vectorAdd
+            ([_weaponRight, _weaponForward, _weaponUp, _offset] call
+                A3VRHybrid_fnc_proxyTransformVector);
+        // OpenXR grip +Y leaves the back of the hand: the right glove's local
+        // Z (thumb x fingers) is its palm normal, the left glove's is its back
+        // of hand, hence the mirrored sign.
+        private _handUp = _gripUp vectorMultiply ([1, -1] select _index);
+        private _tuned = [
+            [_weaponRight, _weaponForward, _weaponUp, [
+                _fingers vectorDotProduct _preRight,
+                _fingers vectorDotProduct _preForward,
+                _fingers vectorDotProduct _preUp]] call
+                    A3VRHybrid_fnc_proxyTransformVector,
+            [_weaponRight, _weaponForward, _weaponUp, [
+                _handUp vectorDotProduct _preRight,
+                _handUp vectorDotProduct _preForward,
+                _handUp vectorDotProduct _preUp]] call
+                    A3VRHybrid_fnc_proxyTransformVector,
+            missionNamespace getVariable [
+                "A3VRHybrid_handsRightRotation", [0, 0, 0]],
+            _weaponRight, _weaponUp, _weaponForward
+        ] call A3VRHybrid_fnc_proxyHandsTune;
+        _tuned params ["_fingers", "_up"];
+        [_object, [_basis # 0, _basis # 1, _basis # 2, _basis # 0],
+         _weaponHandPosition, _fingers, _up] call
+            A3VRHybrid_fnc_proxyPlaceObject;
+        _object hideObject false;
+    } forEach A3VRHybrid_proxyHandVisuals;
+
+    {
+        _x params ["_object", "_side", "_basis"];
+        private _index = _forEachIndex;
+        if (_index isNotEqualTo _supportHandIndex || {count _basis < 3}) exitWith {};
+        private _grip = if (count _grips > _index) then {_grips # _index} else {[]};
+        private _pose = [_grip] call A3VRHybrid_fnc_proxyPoseToWorld;
+        private _position = [];
+        private _fingers = [];
+        private _up = [];
+        private _anchor = if (_supportSnaps) then {
+            call A3VRHybrid_fnc_proxyForegripAnchor
+        } else {[]};
+        if (count _anchor isEqualTo 2) then {
+            private _target = [_anchor, _weaponForward, _weaponUp,
+                _weaponRight, _weaponHandPosition] call
+                A3VRHybrid_fnc_proxyForegripPosition;
+            if (count _target isEqualTo 3) then {
+                if (count _pose isEqualTo 3) then {
+                    private _distance = (_pose # 0) distance _target;
+                    private _snap = missionNamespace getVariable [
+                        "A3VRHybrid_handsSnapDistance", 0.10];
+                    private _release = (missionNamespace getVariable [
+                        "A3VRHybrid_handsReleaseDistance", 0.18]) max _snap;
+                    if (A3VRHybrid_proxyHandSnapped) then {
+                        if (_distance > _release) then {
+                            A3VRHybrid_proxyHandSnapped = false;
+                            diag_log "[A3VR][Hands] support hand released";
+                        };
+                    } else {
+                        if (_distance < _snap) then {
+                            A3VRHybrid_proxyHandSnapped = true;
+                            diag_log format [
+                                "[A3VR][Hands] support hand latched on foregrip distance=%1",
+                                _distance];
+                        };
+                    };
+                };
+                if (A3VRHybrid_proxyHandSnapped) then {
+                    _position = _target;
+                    // Knuckles across the handguard toward the weapon's right,
+                    // thumb along the barrel. For the left glove local Z is the
+                    // back of the hand, which then faces down.
+                    private _tuned = [
+                        +_weaponRight, _weaponUp vectorMultiply -1,
+                        missionNamespace getVariable [
+                            "A3VRHybrid_handsForegripRotation", [0, 0, 0]],
+                        _weaponRight, _weaponUp, _weaponForward
+                    ] call A3VRHybrid_fnc_proxyHandsTune;
+                    _tuned params ["_fingers", "_up"];
+                };
+            } else {A3VRHybrid_proxyHandSnapped = false;};
+        } else {A3VRHybrid_proxyHandSnapped = false;};
+
+        if (count _position isEqualTo 0) then {
+            if (count _pose isEqualTo 0) exitWith {_object hideObject true;};
+            _pose params ["_palm", "_poseFingers", "_gripUp"];
+            private _handUp = _gripUp vectorMultiply ([1, -1] select _index);
+            private _tuned = [_poseFingers, _handUp,
+                missionNamespace getVariable [
+                    "A3VRHybrid_handsLeftRotation", [0, 0, 0]],
+                _poseFingers vectorCrossProduct _handUp, _handUp,
+                _poseFingers] call A3VRHybrid_fnc_proxyHandsTune;
+            _tuned params ["_fingers", "_up"];
+            private _leftOffset = missionNamespace getVariable [
+                "A3VRHybrid_handsLeftOffset", [0, 0, 0]];
+            if (!(_leftOffset isEqualType []) || {count _leftOffset < 3}) then {
+                _leftOffset = [0, 0, 0];
+            };
+            _position = _palm vectorAdd
+                ([_fingers vectorCrossProduct _up, _fingers, _up,
+                  _leftOffset] call A3VRHybrid_fnc_proxyTransformVector);
+        };
+        [_object, [_basis # 0, _basis # 1, _basis # 2, _basis # 0],
+         _position, _fingers, _up] call A3VRHybrid_fnc_proxyPlaceObject;
+        _object hideObject false;
     } forEach A3VRHybrid_proxyHandVisuals;
 };
 
 A3VRHybrid_fnc_proxySetRenderMode = {
-    private _hands = (missionNamespace getVariable [
-        "A3VRHybrid_settingHandsRig", "off"]) isEqualTo "clone";
     if (!isNull A3VRHybrid_proxyRig) then {
         A3VRHybrid_proxyRig hideObject true;
     };
     // The equipped weapon remains the exact generative proxy visual. Only the
-    // two optional arm cutouts render; the complete Man rig never does.
+    // two optional glove cutouts render; the complete Man rig never does.
+    // Glove visibility itself follows tracking validity in proxyUpdateHands.
     if (!isNull A3VRHybrid_proxyVisual) then {
         A3VRHybrid_proxyVisual hideObject false;
     };
@@ -2723,10 +3097,10 @@ A3VRHybrid_fnc_proxySetRenderMode = {
             _object hideObject false;
         };
     } forEach A3VRHybrid_proxyAttachments;
-    {
-        private _object = _x param [0, objNull];
-        if (!isNull _object) then {_object hideObject (!_hands);};
-    } forEach A3VRHybrid_proxyHandVisuals;
+    if (!(missionNamespace getVariable [
+        "A3VRHybrid_settingTrackedHands", true])) then {
+        call A3VRHybrid_fnc_proxyDeleteHands;
+    };
 };
 
 /* Emit Bohemia's own weapon cloudlet at the controller muzzle. Native emitters
@@ -2795,7 +3169,10 @@ A3VRHybrid_fnc_proxyHandleFiredProjectile = {
             };
         } forEach A3VRHybrid_proxyAttachments;
         {
-            if (!isNull _x) then {_projectile disableCollisionWith _x;};
+            private _hand = _x param [0, objNull];
+            if (!isNull _hand) then {
+                _projectile disableCollisionWith _hand;
+            };
         } forEach A3VRHybrid_proxyHandVisuals;
         if (!isNull A3VRHybrid_proxyVisual) then {
             _projectile disableCollisionWith A3VRHybrid_proxyVisual;
@@ -2900,28 +3277,17 @@ A3VRHybrid_fnc_proxySyncRig = {
 
 A3VRHybrid_fnc_proxyResolveTracking = {
     params ["_sample"];
-    if (!(_sample isEqualType []) || {count _sample < 11} ||
-        {!A3VRHybrid_proxyCalibrated}) exitWith {[]};
-    private _state = _sample # 10;
-    if (count _state < 2) exitWith {[]};
-    private _pose = _state # 1;
-    if (count _pose < 5 || {(_pose # 0) < 1} ||
-        {(_pose # 1) < 1}) exitWith {[]};
-    private _relative = (_pose # 2) vectorDiff
-        A3VRHybrid_proxyReferenceHeadPosition;
-    private _localPosition = [_relative] call A3VRHybrid_fnc_proxyToReference;
-    private _localForward = [_pose # 3] call
-        A3VRHybrid_fnc_proxyToReference;
-    private _localUp = [_pose # 4] call A3VRHybrid_fnc_proxyToReference;
-    private _position = (eyePos player) vectorAdd
-        ([_localPosition] call A3VRHybrid_fnc_proxyToWorld);
-    private _forward = vectorNormalized
-        ([_localForward] call A3VRHybrid_fnc_proxyToWorld);
-    private _up = vectorNormalized
-        ([_localUp] call A3VRHybrid_fnc_proxyToWorld);
-    private _right = vectorNormalized (_forward vectorCrossProduct _up);
-    _up = vectorNormalized (_right vectorCrossProduct _forward);
-    [_position, _forward, _up]
+    if (!(_sample isEqualType []) || {count _sample < 7}) exitWith {[]};
+    // The configured controller's aim pose is the weapon pose. #10 carries the
+    // same pose through the native grip calibration, but that solver always
+    // reads the right controller; reading the hand honours aim=left as well.
+    private _pose = if ((missionNamespace getVariable [
+        "A3VRHybrid_settingAimSource", "right"]) isEqualTo "left") then {
+        _sample # 5
+    } else {
+        _sample # 6
+    };
+    [_pose] call A3VRHybrid_fnc_proxyPoseToWorld;
 };
 
 A3VRHybrid_fnc_proxyForceNativeHud = {
@@ -3011,7 +3377,29 @@ A3VRHybrid_proxyMarkerDrawEH = addMissionEventHandler ["Draw3D", {
                 };
             };
         };
-    } forEach (simpleTasks player);
+        } forEach (simpleTasks player);
+}];
+
+// Barrel reticle: where the barrel points, not where the head looks. The hit
+// point is resolved once per simulation frame in EachFrame; Draw3D only draws
+// it, scaled with the viewing distance so it keeps a constant angular size.
+A3VRHybrid_proxyReticleDrawEH = addMissionEventHandler ["Draw3D", {
+    if (!A3VRHybrid_proxyActive || {isNull A3VRHybrid_proxyCamera} ||
+        {count A3VRHybrid_proxyReticlePoint < 3} ||
+        {!(missionNamespace getVariable [
+            "A3VRHybrid_settingWeaponReticle", true])}) exitWith {};
+    private _point = A3VRHybrid_proxyReticlePoint;
+    private _distance = (getPosWorld A3VRHybrid_proxyCamera) distance _point;
+    private _size = (_distance max 0.5) * (missionNamespace getVariable [
+        "A3VRHybrid_reticleAngularSize", 0.03]);
+    drawIcon3D [
+        "\a3\ui_f\data\igui\cfg\cursors\weapon_ca.paa",
+        if (A3VRHybrid_proxyReticleClear) then {
+            [1, 0.30, 0.18, 0.45]
+        } else {[1, 0.30, 0.18, 0.92]},
+        _point, _size, _size, 0, "", 2, 0.03, "RobotoCondensed", "center",
+        false
+    ];
 }];
 
 A3VRHybrid_fnc_proxyCleanup = {
@@ -3103,6 +3491,9 @@ A3VRHybrid_fnc_proxyCleanup = {
     A3VRHybrid_proxyPreviousHud = [];
     A3VRHybrid_proxyNextHudRefresh = 0;
     A3VRHybrid_proxyHudForced = false;
+    A3VRHybrid_proxyHandSnapped = false;
+    A3VRHybrid_proxyReticlePoint = [];
+    A3VRHybrid_proxyReticleClear = false;
     missionNamespace setVariable [
         "A3VRHybrid_weaponVisualActive", false, false];
     ["NATIVE", _reason] call A3VRHybrid_fnc_proxySetState;
@@ -3400,8 +3791,11 @@ A3VRHybrid_proxyEachFrame = addMissionEventHandler ["EachFrame", {
         (_worldHeadDirection vectorCrossProduct _worldHeadUp);
     _worldHeadUp = vectorNormalized
         (_worldHeadRight vectorCrossProduct _worldHeadDirection);
+    // Camera, weapon and hands share one rotation-invariant base (A1). The real
+    // eye stays the anchor for the near-clip test only.
     private _bodyEye = eyePos player;
-    private _worldHeadPosition = _bodyEye vectorAdd
+    private _cameraBase = call A3VRHybrid_fnc_proxyCameraBase;
+    private _worldHeadPosition = _cameraBase vectorAdd
         ([_headLocalOffset] call A3VRHybrid_fnc_proxyToWorld);
     _worldHeadPosition = [_bodyEye, _worldHeadPosition] call
         A3VRHybrid_fnc_proxyClipHeadPosition;
@@ -3439,25 +3833,22 @@ A3VRHybrid_proxyEachFrame = addMissionEventHandler ["EachFrame", {
         _worldHeadPosition, _weaponOrigin, _weaponForward, _activeWeapon
     ] call A3VRHybrid_fnc_proxyClipWeaponTarget;
 
-    // Align the hidden body with the selected movement reference so the
-    // controller-driven velocity and native movement action share a heading.
-    private _bodyReference = _weaponForward;
-    private _moveMagnitudeForBody = 0;
-    if (_controller isEqualType [] && {count _controller >= 2}) then {
-        _moveMagnitudeForBody = sqrt (
-            ((_controller # 0) ^ 2) + ((_controller # 1) ^ 2));
+    // The hidden body follows the configured movement reference and never the
+    // controller weapon: aiming to the side while standing still must not drag
+    // the soldier around (A2). "head" turns with the view, "body" keeps the
+    // smooth-turn yaw; both apply whether or not the stick is pushed.
+    private _bodyReference = if ((missionNamespace getVariable [
+        "A3VRHybrid_settingMovementDirection", "head"]) isEqualTo "head") then {
+        _worldHeadDirection
+    } else {
+        +A3VRHybrid_proxyWorldForward
     };
-    if (_moveMagnitudeForBody > 0.18 &&
-        {(missionNamespace getVariable [
-            "A3VRHybrid_settingMovementDirection", "head"]) isEqualTo "head"}) then {
-        _bodyReference = _worldHeadDirection;
-    };
-    private _horizontalWeapon = [
+    private _horizontalReference = [
         _bodyReference # 0, _bodyReference # 1, 0];
-    if (vectorMagnitude _horizontalWeapon > 0.05) then {
-        _horizontalWeapon = vectorNormalized _horizontalWeapon;
-        private _targetBodyYaw = (_horizontalWeapon # 0) atan2
-            (_horizontalWeapon # 1);
+    if (vectorMagnitude _horizontalReference > 0.05) then {
+        _horizontalReference = vectorNormalized _horizontalReference;
+        private _targetBodyYaw = (_horizontalReference # 0) atan2
+            (_horizontalReference # 1);
         private _bodyYaw = getDir player;
         private _bodyError =
             ((_targetBodyYaw - _bodyYaw + 540) mod 360) - 180;
@@ -3567,6 +3958,10 @@ A3VRHybrid_proxyEachFrame = addMissionEventHandler ["EachFrame", {
     };
     A3VRHybrid_proxyWasMoving = _movedThisFrame;
 
+    // Unrecoiled weapon basis: the tracked hands are rigidly attached to the
+    // controller, so their offset from this basis is re-expressed in the
+    // recoil basis below to follow the kick.
+    private _preRecoilTarget = [_weaponOrigin, _weaponForward, _weaponUp];
     private _recoilTarget = [
         _weaponOrigin, _weaponForward, _weaponUp
     ] call A3VRHybrid_fnc_proxyApplyRecoil;
@@ -3595,7 +3990,7 @@ A3VRHybrid_proxyEachFrame = addMissionEventHandler ["EachFrame", {
         _weaponOrigin, _weaponForward, _weaponUp
     ] call A3VRHybrid_fnc_proxyPlaceObject;
     call A3VRHybrid_fnc_proxySetRenderMode;
-    [_weaponOrigin, _weaponForward, _weaponUp] call
+    [_sample, _preRecoilTarget, _recoilTarget] call
         A3VRHybrid_fnc_proxyUpdateHands;
     // Track the real reload lifecycle without applying guessed animation
     // phases to arbitrary weapon models.
@@ -3624,6 +4019,30 @@ A3VRHybrid_proxyEachFrame = addMissionEventHandler ["EachFrame", {
             +A3VRHybrid_proxyBaseMuzzlePosition,
             A3VRHybrid_proxyMuzzleDirection
         ] call A3VRHybrid_fnc_proxyResolveBallisticMuzzle;
+    };
+    // Barrel reticle (A4): cast from the projectile spawn point along the
+    // barrel, exactly where FiredMan starts the round. Draw3D only draws the
+    // result, so the reticle follows the hands rather than the head.
+    A3VRHybrid_proxyReticlePoint = [];
+    A3VRHybrid_proxyReticleClear = false;
+    if (missionNamespace getVariable [
+        "A3VRHybrid_settingWeaponReticle", true]) then {
+        private _rayDirection = vectorNormalized
+            A3VRHybrid_proxyMuzzleDirection;
+        private _rayOrigin = A3VRHybrid_proxyMuzzlePosition vectorAdd
+            (_rayDirection vectorMultiply 0.12);
+        private _rayHits = lineIntersectsSurfaces [
+            _rayOrigin, _rayOrigin vectorAdd (_rayDirection vectorMultiply 1000),
+            player, A3VRHybrid_proxyRig, true, 1, "GEOM", "FIRE"];
+        if (count _rayHits > 0) then {
+            // Lift the icon off the surface so it never z-fights with it.
+            A3VRHybrid_proxyReticlePoint = ((_rayHits # 0) # 0) vectorAdd
+                (_rayDirection vectorMultiply -0.03);
+        } else {
+            A3VRHybrid_proxyReticleClear = true;
+            A3VRHybrid_proxyReticlePoint = _rayOrigin vectorAdd
+                (_rayDirection vectorMultiply 1000);
+        };
     };
     // A free Man retains weapon cadence, but it cannot follow arbitrary
     // controller pitch/roll. Keep its engine effects behind and below the HMD;
